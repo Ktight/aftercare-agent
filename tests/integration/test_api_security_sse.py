@@ -147,9 +147,14 @@ def test_retrieval_debug_api_acl_always_enforced(db_path, tmp_path):
 
 
 def test_health_and_static_frontend_serving(db_path, tmp_path):
+    from aftercare.infra.settings import PROJECT_ROOT
+
     client, _ = _make_client(db_path, tmp_path / "cp_h.db", tmp_path)
     assert client.get("/api/health").json()["status"] == "ok"
-    # web/dist 已构建时根路径返回 Vue 入口页面
+    # 本地已构建 web/dist 时根路径返回 Vue 页面；在纯后端 CI job（未构建 dist）时不挂载静态目录，API 依然正常
     root = client.get("/")
-    assert root.status_code == 200
-    assert "html" in root.headers.get("content-type", "")
+    if (PROJECT_ROOT / "web" / "dist" / "index.html").exists():
+        assert root.status_code == 200
+        assert "html" in root.headers.get("content-type", "")
+    else:
+        assert root.status_code == 404

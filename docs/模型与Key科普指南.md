@@ -153,6 +153,6 @@ Header: Authorization: Bearer <你的API Key>
 
 ```text
 $env:LLM_MODEL = "deepseek-flash"
-& "C:\Users\20130\.workbuddy\binaries\python\envs\aftercare\Scripts\python.exe" scripts\deepseek_usage_audit.py
+& "python" scripts\deepseek_usage_audit.py
 ```
 

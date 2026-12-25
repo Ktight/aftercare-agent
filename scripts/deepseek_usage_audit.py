@@ -4,7 +4,7 @@ r"""DeepSeek 精确用量与扣费对账工具（默认只发 2 次极短请求�
   PowerShell:
     $env:LLM_API_KEY = "你的key"      # 若当前窗口已设置过可省略
     $env:LLM_BASE_URL = "https://api.deepseek.com"   # 可选，默认就是官方地址
-    & "C:\Users\20130\.workbuddy\binaries\python\envs\aftercare\Scripts\python.exe" scripts\deepseek_usage_audit.py
+    python scripts\deepseek_usage_audit.py
 
 做了什么：
 1. 调官方接口 GET https://api.deepseek.com/user/balance 打印调用前精确余额（区分总余额/赠金/充值金）。
@@ -47,7 +47,6 @@ def _extract_usage_from_msg(msg) -> dict:
         "cache_miss_tokens": int(tu.get("prompt_cache_miss_tokens") or max(inp - cache_hit, 0)),
     }
 
-
 def _print_balance(label: str, rows: list[dict]) -> None:
     print(f"\n[{label}]")
     if not rows:
@@ -57,7 +56,6 @@ def _print_balance(label: str, rows: list[dict]) -> None:
             f"  币种 {r['currency']} | 总可用余额 total_balance = {r['total']} | "
             f"赠送余额 granted_balance = {r['granted']} | 充值余额 topped_up_balance = {r['topped_up']}"
         )
-
 
 def main() -> int:
     settings = get_settings()
@@ -204,7 +202,6 @@ def main() -> int:
     out.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"\n对账报告已保存：{out}")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

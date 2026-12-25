@@ -1,4 +1,6 @@
 # 跨境电商售后工单辅助 Agent（Aftercare Agent）
+[![CI](https://github.com/Ktight/aftercare-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Ktight/aftercare-agent/actions/workflows/ci.yml)
+
 
 > **快速启动与完成度对账（先看这里）**：
 > - **四大组件扩展指南（向量库 Chroma/pgvector、切 PostgreSQL 自动建库表、飞书/企微个人 OAuth、跨会话长期记忆）**：见 **`docs/PG向量库长期记忆与飞书企微接入指南.md`**。默认向量索引已为 **Chroma 向量数据库**（本地持久化免 Docker）。
@@ -124,18 +126,17 @@ npm run build      # 重新生成 dist 供后端一体化托管
 
 ```powershell
 cd D:\repj_exec\aftercare-agent
-$py = "C:\Users\20130\.workbuddy\binaries\python\envs\aftercare\Scripts\python.exe"
 
 $env:LLM_BASE_URL = "https://api.deepseek.com"
 $env:LLM_API_KEY  = "在这里粘贴你的DeepSeek密钥"
 $env:LLM_MODEL    = "deepseek-chat"
 
 # 方式 A：只跑一次低预算联调冒烟（最多 25 次模型调用熔断，单次输出最多 700 token），跑完出 Markdown 报告
-& $py scripts\live_deepseek_smoke.py
+python scripts\live_deepseek_smoke.py
 
 # 方式 B：想开完整网页工作台用真实模型对话，则在同一窗口继续执行（关掉之前的旧 uvicorn 或换 8001 端口）：
 $env:APP_MODE = "live"
-& $py -m uvicorn aftercare.api.main:app --host 127.0.0.1 --port 8001
+python -m uvicorn aftercare.api.main:app --host 127.0.0.1 --port 8001
 ```
 
 Git Bash 用户对应写法：

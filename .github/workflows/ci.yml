@@ -17,11 +17,13 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
       - name: Ruff lint
-        run: ruff check src tests
+        run: ruff check src tests scripts
       - name: Pytest (no API key required)
         env:
           APP_MODE: mock
           EMBEDDING_PROVIDER: mock_hash
+          VECTOR_STORE_BACKEND: sqlite
+          DB_BACKEND: sqlite
           AUTH_SECRET_KEY: ci-test-secret-key-not-for-prod
         run: pytest --cov=src/aftercare --cov-report=term-missing
 

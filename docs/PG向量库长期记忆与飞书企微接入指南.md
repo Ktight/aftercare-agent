@@ -80,19 +80,18 @@ docker compose -f docker-compose.yml -f docker-compose.postgres.yml down
 
 ```powershell
 cd D:\repj_exec\aftercare-agent
-$py = "C:\Users\20130\.workbuddy\binaries\python\envs\aftercare\Scripts\python.exe"
 
 $env:DB_BACKEND = "postgres"
 $env:DATABASE_URL = "postgresql://postgres:你的Postgres密码@127.0.0.1:5432/aftercare"
 $env:VECTOR_STORE_BACKEND = "pgvector"   # 也可以用本地 Chroma：改为 "chroma" 就是「关系库用 PG，向量库用 Chroma」
 
 # 手动跑一次初始化查看日志（也可以直接启动 uvicorn，启动时会自动执行同样的初始化）
-& $py -m aftercare.cli.bootstrap
+python -m aftercare.cli.bootstrap
 
 # 启动服务（此时关系表、向量表、审批断点表全部在 PG 里）
 $env:APP_MODE = "mock"
 $env:EMBEDDING_PROVIDER = "local"
-& $py -m uvicorn aftercare.api.main:app --host 127.0.0.1 --port 8002
+python -m uvicorn aftercare.api.main:app --host 127.0.0.1 --port 8002
 ```
 
 浏览器打开 `http://localhost:8002`，操作后可以用数据库客户端连 `aftercare` 库查看 `tickets`、`memories` 表里的数据确实落进了 PostgreSQL。
@@ -137,7 +136,7 @@ $env:EMBEDDING_PROVIDER = "local"
 
    ```powershell
    cd D:\repj_exec\aftercare-agent
-   $py = "C:\Users\20130\.workbuddy\binaries\python\envs\aftercare\Scripts\python.exe"
+   
 
    $env:FEISHU_APP_ID = "cli_你的AppID"
    $env:FEISHU_APP_SECRET = "你的AppSecret"
@@ -147,7 +146,7 @@ $env:EMBEDDING_PROVIDER = "local"
    $env:VECTOR_STORE_BACKEND = "chroma"
    $env:APP_MODE = "mock"
 
-   & $py -m uvicorn aftercare.api.main:app --host 127.0.0.1 --port 8000
+   python -m uvicorn aftercare.api.main:app --host 127.0.0.1 --port 8000
    ```
    如果 8000 端口被我后台的服务占着，把这条命令最后的端口改成 `8001`，同时第 4 步回调地址和上面 `FEISHU_REDIRECT_URI` 也同步改成 `http://localhost:8001/api/auth/feishu/callback`。
 
@@ -157,7 +156,7 @@ $env:EMBEDDING_PROVIDER = "local"
    - **安全设定（第一次登录权限很小是故意设计的）**：首次飞书登录的用户会在本地 `users` 表自动建档，默认角色 `agent_staff`、密级 `clearance=0`（只能看公开 L0 文档）。就算你的飞书昵称叫「老板」，也拿不到审批权限。想把你自己的飞书账号提权为「主管 reviewer + 可看 L2」，在另一个 PowerShell 窗口执行下面这条本地提权命令（执行完退出登录重新用飞书登录一次即可）：
 
    ```powershell
-   & "C:\Users\20130\.workbuddy\binaries\python\envs\aftercare\Scripts\python.exe" -c "from aftercare.infra.db import get_conn; conn_ctx = get_conn(); conn = conn_ctx.__enter__(); conn.execute(\"UPDATE users SET role='reviewer', dept='service', clearance=2 WHERE sso_provider='feishu'\"); conn_ctx.__exit__(None, None, None); print('已将飞书绑定账号提权为 reviewer 主管')"
+   & "python" -c "from aftercare.infra.db import get_conn; conn_ctx = get_conn(); conn = conn_ctx.__enter__(); conn.execute(\"UPDATE users SET role='reviewer', dept='service', clearance=2 WHERE sso_provider='feishu'\"); conn_ctx.__exit__(None, None, None); print('已将飞书绑定账号提权为 reviewer 主管')"
    ```
 
 ### 3.3 飞书 SSO 的安全实现细节（面试可讲）

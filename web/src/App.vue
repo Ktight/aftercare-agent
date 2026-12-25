@@ -176,7 +176,7 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive } from 'vue'
+import { ref, computed, reactive, watch, nextTick } from 'vue'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 const token = ref(localStorage.getItem('aftercare_token') || '')
@@ -199,6 +199,12 @@ const selectedSwitchUser = ref('')
 const inputText = ref('')
 const selectedQuickTags = ref([])
 const items = ref([])
+const chatBox = ref(null)
+// 新消息或 SSE 步骤推进时自动滚动聊天框到底部，避免审批结果/工单卡片被折叠在可视区外
+watch(items, async () => {
+  await nextTick()
+  if (chatBox.value) chatBox.value.scrollTop = chatBox.value.scrollHeight
+}, { deep: true })
 const busy = ref(false)
 const threadId = ref('')
 const citations = ref([])
@@ -299,10 +305,16 @@ async function switchToBoss() {
   const boss = demoAccounts.find(a => a.username === 'boss')
   const savedThread = threadId.value
   const savedApproval = approvalCard.value
+  const savedItems = [...items.value]
+  const savedCitations = [...citations.value]
+  const savedFacts = factsSummary.value
   await quickLogin(boss)
-  // 切回同一会话继续审批（保留 thread_id 与审批卡）
+  // 切回同一会话继续审批：保留 thread_id、审批卡与已展示的对话/引用上下文（权限身份由服务端 token 强制切换为 boss）
   threadId.value = savedThread
   approvalCard.value = savedApproval
+  items.value = savedItems
+  citations.value = savedCitations
+  factsSummary.value = savedFacts
 }
 
 function logout() {

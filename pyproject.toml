@@ -27,6 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest", "pytest-cov", "pytest-asyncio", "ruff"]
 st_sentence_transformers = ["sentence-transformers"]
+e2e = ["playwright"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

@@ -1,0 +1,42 @@
+{
+  "summary": [
+    {
+      "config": "仅稠密向量（无站点过滤，保留 ACL）",
+      "recall_at_k": 1.0,
+      "hit_rate_at_k": 1.0,
+      "mrr_at_k": 0.8851,
+      "cross_site_leak_rate": 0.3625,
+      "cases_count": 28
+    },
+    {
+      "config": "仅 BM25（无站点过滤，保留 ACL）",
+      "recall_at_k": 1.0,
+      "hit_rate_at_k": 1.0,
+      "mrr_at_k": 0.9226,
+      "cross_site_leak_rate": 0.3375,
+      "cases_count": 28
+    },
+    {
+      "config": "混合 RRF（无站点过滤，保留 ACL）",
+      "recall_at_k": 1.0,
+      "hit_rate_at_k": 1.0,
+      "mrr_at_k": 0.9107,
+      "cross_site_leak_rate": 0.4375,
+      "cases_count": 28
+    },
+    {
+      "config": "混合 RRF + 站点过滤 + 重排（正式配置）",
+      "recall_at_k": 1.0,
+      "hit_rate_at_k": 1.0,
+      "mrr_at_k": 0.9643,
+      "cross_site_leak_rate": 0.0,
+      "cases_count": 28
+    }
+  ],
+  "failures": {
+    "仅稠密向量（无站点过滤，保留 ACL）": [],
+    "仅 BM25（无站点过滤，保留 ACL）": [],
+    "混合 RRF（无站点过滤，保留 ACL）": [],
+    "混合 RRF + 站点过滤 + 重排（正式配置）": []
+  }
+}

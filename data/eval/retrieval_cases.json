@@ -1,0 +1,267 @@
+[
+  {
+    "case_id": "R01",
+    "query": "US 站退货窗口多少天，第 30 天还能退吗",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_us_returns:0:4ad2223e"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R02",
+    "query": "US 站整单退款金额怎么算 优惠分摊",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_us_returns:1:b2e4710a"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R03",
+    "query": "商品已拆封影响二次销售怎么办",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_us_returns:2:3ae86514"
+    ],
+    "category": "exception"
+  },
+  {
+    "case_id": "R04",
+    "query": "退款申请需要谁审批才能执行",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_us_returns:3:d0a424c4",
+      "faq_aftersale:0:2794ecca"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R05",
+    "query": "EU 站退货窗口是多少天 14 天规则",
+    "site": "EU",
+    "relevant_chunk_ids": [
+      "policy_eu_returns:0:835569ca"
+    ],
+    "category": "cross_site_distractor"
+  },
+  {
+    "case_id": "R06",
+    "query": "欧洲站退款金额与退货运费说明",
+    "site": "EU",
+    "relevant_chunk_ids": [
+      "policy_eu_returns:1:caa8c78f"
+    ],
+    "category": "cross_site_distractor"
+  },
+  {
+    "case_id": "R07",
+    "query": "EU 站退款审批要求",
+    "site": "EU",
+    "relevant_chunk_ids": [
+      "policy_eu_returns:2:616ec2ba"
+    ],
+    "category": "cross_site_distractor"
+  },
+  {
+    "case_id": "R08",
+    "query": "UK 英站退货期是多少天",
+    "site": "UK",
+    "relevant_chunk_ids": [
+      "policy_uk_returns:0:93121ee9"
+    ],
+    "category": "cross_site_distractor"
+  },
+  {
+    "case_id": "R09",
+    "query": "UK 站退款金额计算与审批",
+    "site": "UK",
+    "relevant_chunk_ids": [
+      "policy_uk_returns:1:843a6d7e"
+    ],
+    "category": "cross_site_distractor"
+  },
+  {
+    "case_id": "R10",
+    "query": "未发货的订单可以取消吗 待付款",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_common_cancel:0:0a62448a"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R11",
+    "query": "运输中已发货 SHIPPED 为什么不能直接取消",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_common_cancel:1:2e117ff8"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R12",
+    "query": "包裹破损需要提供什么照片凭证",
+    "site": null,
+    "relevant_chunk_ids": [
+      "policy_damage:0:604b5e73"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R13",
+    "query": "确认运输破损后怎么处理补发或退款",
+    "site": null,
+    "relevant_chunk_ids": [
+      "policy_damage:1:e16b9ee4"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R14",
+    "query": "维生素 C 咀嚼片每片含量和成分有哪些",
+    "site": null,
+    "doc_types": [
+      "ingredient"
+    ],
+    "relevant_chunk_ids": [
+      "ingredient_vc:0:d2ef2124"
+    ],
+    "category": "ingredient"
+  },
+  {
+    "case_id": "R15",
+    "query": "SKU-VC500 标签建议用法与不能替代药物声明",
+    "site": null,
+    "doc_types": [
+      "ingredient"
+    ],
+    "relevant_chunk_ids": [
+      "ingredient_vc:1:efe2a460"
+    ],
+    "category": "exact_term"
+  },
+  {
+    "case_id": "R16",
+    "query": "深海鱼油里面含什么成分 EPA DHA",
+    "site": null,
+    "doc_types": [
+      "ingredient"
+    ],
+    "relevant_chunk_ids": [
+      "ingredient_fishoil:0:a5b7db63"
+    ],
+    "category": "exact_term"
+  },
+  {
+    "case_id": "R17",
+    "query": "对海鲜过敏的人吃鱼油要注意什么 标签提示",
+    "site": null,
+    "doc_types": [
+      "ingredient"
+    ],
+    "relevant_chunk_ids": [
+      "ingredient_fishoil:1:115f9956"
+    ],
+    "category": "ingredient"
+  },
+  {
+    "case_id": "R18",
+    "query": "退款审核通过后多久到账 支付渠道",
+    "site": null,
+    "relevant_chunk_ids": [
+      "faq_aftersale:0:2794ecca"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R19",
+    "query": "怎么查询售后工单进度",
+    "site": null,
+    "relevant_chunk_ids": [
+      "faq_aftersale:1:50f2ac3f"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R20",
+    "query": "只退部分商品怎么处理金额",
+    "site": null,
+    "relevant_chunk_ids": [
+      "faq_aftersale:2:fbd5a33b"
+    ],
+    "category": "direct_policy"
+  },
+  {
+    "case_id": "R21",
+    "query": "客服接待第一步要确认什么站点",
+    "site": null,
+    "relevant_chunk_ids": [
+      "sop_internal_service:0:32a3b612"
+    ],
+    "category": "internal_sop"
+  },
+  {
+    "case_id": "R22",
+    "query": "客服沟通红线不能承诺什么",
+    "site": null,
+    "relevant_chunk_ids": [
+      "sop_internal_service:1:81998a6a"
+    ],
+    "category": "internal_sop"
+  },
+  {
+    "case_id": "R23",
+    "query": "内部渠道结算底价与季度返点规则",
+    "site": null,
+    "relevant_chunk_ids": [
+      "policy_finance_settlement:0:98bec94e"
+    ],
+    "category": "restricted_acl"
+  },
+  {
+    "case_id": "R24",
+    "query": "US 站退货窗口是 15 天还是多少天现行规则",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_us_returns:0:4ad2223e"
+    ],
+    "category": "version_distractor"
+  },
+  {
+    "case_id": "R25",
+    "query": "US 站退货天数现行规定是多少",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_us_returns:0:4ad2223e"
+    ],
+    "category": "version_distractor"
+  },
+  {
+    "case_id": "R26",
+    "query": "美站订单退货窗口规则",
+    "site": "US",
+    "relevant_chunk_ids": [
+      "policy_us_returns:0:4ad2223e"
+    ],
+    "category": "cross_site_distractor"
+  },
+  {
+    "case_id": "R27",
+    "query": "UK 站签收后多少天内可退货",
+    "site": "UK",
+    "relevant_chunk_ids": [
+      "policy_uk_returns:0:93121ee9"
+    ],
+    "category": "cross_site_distractor"
+  },
+  {
+    "case_id": "R28",
+    "query": "欧洲站签收后多少天无理由退货",
+    "site": "EU",
+    "relevant_chunk_ids": [
+      "policy_eu_returns:0:835569ca"
+    ],
+    "category": "cross_site_distractor"
+  }
+]

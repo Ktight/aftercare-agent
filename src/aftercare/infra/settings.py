@@ -1,0 +1,86 @@
+"""配置中心：统一从环境变量读取，不在代码里写死 API key。
+
+默认所有模式均为无 key 可运行（Mock 模型 + 哈希测试向量桩 + SQLite 存储）。
+切换到真实模型时，只需在终端设置环境变量（APP_MODE=live, LLM_*）或 EMBEDDING_PROVIDER。
+"""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(PROJECT_ROOT / ".env"),
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_mode: str = Field(default="mock", validation_alias="APP_MODE")
+
+    # SQLite local default (works without Docker)
+    sqlite_db_path: str = Field(default="data/runtime/aftercare.db", validation_alias="SQLITE_DB_PATH")
+    checkpoint_db_path: str = Field(default="data/runtime/checkpoints.db", validation_alias="CHECKPOINT_DB_PATH")
+
+    # Chat LLM (only used when APP_MODE=live)
+    llm_base_url: str = Field(default="https://api.deepseek.com", validation_alias="LLM_BASE_URL")
+    llm_api_key: str = Field(default="", validation_alias="LLM_API_KEY")
+    llm_model: str = Field(default="deepseek-chat", validation_alias="LLM_MODEL")
+    llm_structured_method: str = Field(default="function_calling", validation_alias="LLM_STRUCTURED_METHOD")
+    llm_timeout_seconds: float = Field(default=60.0, validation_alias="LLM_TIMEOUT_SECONDS")
+    llm_max_retries: int = Field(default=2, validation_alias="LLM_MAX_RETRIES")
+    llm_max_tokens: int = Field(default=800, validation_alias="LLM_MAX_TOKENS")
+    llm_call_budget: int = Field(default=60, validation_alias="LLM_CALL_BUDGET")
+
+    # Embedding (mock_hash = deterministic test stub; local = sentence-transformers; remote_api = OpenAI-compatible)
+    embedding_provider: str = Field(default="local", validation_alias="EMBEDDING_PROVIDER")
+    local_embedding_backend: str = Field(default="onnx", validation_alias="LOCAL_EMBEDDING_BACKEND")
+    local_embedding_model: str = Field(default="BAAI/bge-small-zh-v1.5", validation_alias="LOCAL_EMBEDDING_MODEL")
+    embedding_base_url: str = Field(default="", validation_alias="EMBEDDING_BASE_URL")
+    embedding_api_key: str = Field(default="", validation_alias="EMBEDDING_API_KEY")
+    embedding_model: str = Field(default="", validation_alias="EMBEDDING_MODEL")
+    embedding_dimension: int = Field(default=256, validation_alias="EMBEDDING_DIMENSION")
+
+    # Reranker
+    rerank_provider: str = Field(default="noop", validation_alias="RERANK_PROVIDER")
+    local_rerank_model: str = Field(default="BAAI/bge-reranker-base", validation_alias="LOCAL_RERANK_MODEL")
+
+    # Auth
+    auth_secret_key: str = Field(default="local-dev-secret-change-me", validation_alias="AUTH_SECRET_KEY")
+    auth_token_ttl_minutes: int = Field(default=720, validation_alias="AUTH_TOKEN_TTL_MINUTES")
+
+    # Guardrail budgets
+    max_retrieval_retry: int = Field(default=2, validation_alias="MAX_RETRIEVAL_RETRY")
+    max_generation_retry: int = Field(default=1, validation_alias="MAX_GENERATION_RETRY")
+    max_tool_calls: int = Field(default=4, validation_alias="MAX_TOOL_CALLS")
+
+    # Business reference date (fixed default for deterministic demos/eval; override via AS_OF_DATE env var)
+    as_of_date: str = Field(default="2026-12-24", validation_alias="AS_OF_DATE")
+
+    # Approved LLM endpoints whitelist (comma-separated). Only these base_urls may receive prompts in live mode.
+    allowed_llm_base_urls: str = Field(
+        default="https://api.deepseek.com,https://api.deepseek.com/v1,https://dashscope.aliyuncs.com/compatible-mode/v1",
+        validation_alias="ALLOWED_LLM_BASE_URLS",
+    )
+
+    def abs_path(self, relative_path: str) -> Path:
+        p = Path(relative_path)
+        if p.is_absolute():
+            return p
+        return (PROJECT_ROOT / p).resolve()
+
+    def allowed_llm_whitelist(self) -> list[str]:
+        return [x.strip().rstrip("/") for x in self.allowed_llm_base_urls.split(",") if x.strip()]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+def settings_without_env_cache(**overrides) -> Settings:
+    """测试辅助：不走缓存构造独立 Settings。"""
+    return Settings(**overrides)

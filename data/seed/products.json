@@ -1,0 +1,40 @@
+[
+  {
+    "sku": "SKU-VC500",
+    "title": "维生素C咀嚼片 500mg（60片装）",
+    "ingredients": [
+      "维生素C（抗坏血酸）",
+      "微晶纤维素",
+      "橙味香精",
+      "硬脂酸镁"
+    ],
+    "label_claims": "每片含维生素C 500mg。膳食补充剂，不能替代药物，不具有疾病治疗功效。",
+    "net_weight": "72g（60片）",
+    "category": "vitamins"
+  },
+  {
+    "sku": "SKU-FISH100",
+    "title": "深海鱼油软胶囊（100粒装）",
+    "ingredients": [
+      "深海鱼油提取物（含Omega-3 EPA/DHA）",
+      "明胶",
+      "甘油",
+      "纯化水"
+    ],
+    "label_claims": "对鱼类海鲜过敏者慎用；膳食补充剂不能替代药物。",
+    "net_weight": "150g（100粒）",
+    "category": "fish_oil"
+  },
+  {
+    "sku": "SKU-MG60",
+    "title": "柠檬酸镁片（60片装）",
+    "ingredients": [
+      "柠檬酸镁",
+      "微晶纤维素",
+      "二氧化硅"
+    ],
+    "label_claims": "每片含镁元素 200mg，标签建议每日 1 片随餐服用；不能替代药物。",
+    "net_weight": "90g（60片）",
+    "category": "minerals"
+  }
+]

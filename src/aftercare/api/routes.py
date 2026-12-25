@@ -1,0 +1,307 @@
+"""FastAPI 路由（JWT 认证 + 权限隔离 + SSE 流式 + 审批中断恢复）。"""
+import json
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from langchain_core.messages import HumanMessage
+from langgraph.types import Command
+
+from aftercare.api.deps import AppContainer, get_container
+from aftercare.infra.auth import create_access_token, get_current_access, get_token_user_from_row, verify_password
+from aftercare.infra.db import get_conn, row_to_dict, utc_now_iso
+from aftercare.schemas.messages import ChatRequest, LoginRequest, ResumeRequest, RetrievalDebugRequest
+from aftercare.schemas.security import AccessContext
+
+router = APIRouter()
+
+NODE_STEP_LABELS = {
+    "parse_request": "已完成身份要素与权限解析",
+    "clarify": "信息不完整，准备追问补充",
+    "agent_tools": "模型判断是否需要查询业务工具",
+    "tools": "已执行只读工具查询",
+    "ensure_order_facts": "已核实订单实时事实并完成规则金额计算",
+    "retrieve": "已完成 ACL 权限过滤与混合政策检索",
+    "grade_evidence": "已完成证据充分性评估",
+    "rewrite_query": "证据不足，正在改写查询词",
+    "generate": "已按沟通策略生成答复草稿",
+    "verify": "已完成引用与金额程序校验",
+    "approval_gate": "进入人工审批闸门",
+    "execute_action": "已按审批结果处理工单落库",
+    "finalize": "已汇总最终答复与审计日志",
+}
+
+
+def _sse(event: str, payload: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _build_citations_from_values(values: dict) -> list[dict]:
+    d = values.get("draft") or {}
+    chunks_by_id = {c["chunk_id"]: c for c in values.get("candidate_chunks", [])}
+    tag_map = values.get("tag_to_chunk", {})
+    out = []
+    for tag in d.get("source_tags", []) or []:
+        cid = tag_map.get(tag)
+        ch = chunks_by_id.get(cid)
+        if ch:
+            out.append({
+                "tag": tag,
+                "chunk_id": ch["chunk_id"],
+                "doc_id": ch["doc_id"],
+                "section_path": ch["section_path"],
+                "source_name": ch["source_name"],
+                "site": ch["site"],
+                "effective_date": ch["effective_date"],
+                "excerpt": ch["text"][:200],
+            })
+    return out
+
+
+def _has_pending_interrupt(snapshot) -> bool:
+    for task in getattr(snapshot, "tasks", []) or []:
+        if getattr(task, "interrupts", None):
+            return True
+    return False
+
+
+def _ensure_thread_record(thread_id: str, access: AccessContext, create_if_missing: bool, db_path: str):
+    with get_conn(db_path) as conn:
+        row = row_to_dict(conn.execute("SELECT * FROM threads_meta WHERE thread_id = ?", (thread_id,)).fetchone())
+        if row is None:
+            if not create_if_missing:
+                raise HTTPException(status_code=404, detail="会话不存在")
+            conn.execute(
+                "INSERT INTO threads_meta (thread_id, owner_user_id, initiator_user_id, tenant_id, created_at) VALUES (?, ?, ?, ?, ?)",
+                (thread_id, access.user_id, access.user_id, access.tenant_id, utc_now_iso()),
+            )
+            return {"thread_id": thread_id, "owner_user_id": access.user_id, "initiator_user_id": access.user_id, "is_new": True}
+        return row
+
+
+def _run_graph_sse(graph, stream_input, config: dict, thread_id: str):
+    """在同步生成器中驱动 LangGraph stream，推送 step / approval_required / final / error 事件。"""
+    yield _sse("meta", {"thread_id": thread_id})
+    try:
+        for update in graph.stream(stream_input, config=config, stream_mode="updates"):
+            if not isinstance(update, dict):
+                continue
+            for node_name in update.keys():
+                if node_name == "__interrupt__":
+                    continue
+                label = NODE_STEP_LABELS.get(node_name, f"执行节点 {node_name}")
+                yield _sse("step", {"node": node_name, "label": label})
+
+        snapshot = graph.get_state(config)
+        values = snapshot.values or {}
+        if _has_pending_interrupt(snapshot):
+            # 组装审批卡（API 派生 pending 状态，不污染图内不可变字段）
+            d = values.get("draft") or {}
+            rc = values.get("refund_calc") or {}
+            payload = {
+                "thread_id": thread_id,
+                "status": "waiting_approval",
+                "answer": d.get("answer", ""),
+                "draft_text": d.get("answer", ""),
+                "citations": _build_citations_from_values(values),
+                "proposal": {
+                    "action_type": d.get("action_type"),
+                    "action_summary": d.get("action_summary", ""),
+                    "order_id": values.get("order_id"),
+                    "amount": rc.get("refund_amount", "0.00"),
+                    "currency": rc.get("currency", "USD"),
+                    "risk_level": "high",
+                },
+                "facts_summary": values.get("refund_calc"),
+                "approval_status": "pending",
+                "meta": {"degraded": values.get("degraded", False)},
+            }
+            yield _sse("approval_required", payload)
+        else:
+            final_resp = values.get("final_response")
+            if not final_resp:
+                yield _sse("error", {"code": "EMPTY_STATE", "message": "未获取到最终响应"})
+            else:
+                final_resp = dict(final_resp)
+                final_resp["thread_id"] = thread_id
+                yield _sse("final", final_resp)
+    except Exception as e:
+        yield _sse("error", {"code": "INTERNAL", "message": f"处理异常已拦截：{type(e).__name__}。请稍后重试或联系管理员。"})
+
+
+# ---------------- 认证接口 ----------------
+
+@router.post("/api/auth/login")
+def login(body: LoginRequest, container: AppContainer = Depends(get_container)):
+    with get_conn(container.db_path) as conn:
+        row = conn.execute("SELECT * FROM users WHERE username = ?", (body.username.strip(),)).fetchone()
+        if row is None or not verify_password(body.password, row["password_hash"]):
+            raise HTTPException(status_code=401, detail="用户名或密码错误")
+        u = get_token_user_from_row(row)
+        token = create_access_token(u, container.settings)
+        return {
+            "access_token": token,
+            "token_type": "bearer",
+            "user": {"username": u.username, "role": u.role, "dept": u.dept, "clearance": u.clearance},
+        }
+
+
+@router.get("/api/auth/me")
+def me(access: AccessContext = Depends(get_current_access)):
+    return access.model_dump()
+
+
+# ---------------- 业务接口（全部强制 JWT） ----------------
+
+@router.post("/api/chat")
+def chat(
+    body: ChatRequest,
+    access: AccessContext = Depends(get_current_access),
+    container: AppContainer = Depends(get_container),
+):
+    thread_id = body.thread_id or f"th-{uuid4().hex[:12]}"
+    thread_row = _ensure_thread_record(thread_id, access, True, container.db_path)
+    # 只有会话属主本人可继续发言，防止主管向客服会话写入消息改变 initiator 语义（审批请走 /resume）
+    if thread_row["owner_user_id"] != access.user_id:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    run_id = f"run-{uuid4().hex[:10]}"
+    config = container.runnable_config(thread_id, run_id)
+
+    # 防呆：若该会话正处于 interrupt 待审批挂起，禁止把普通文本直接喂给 interrupt（返回 409）
+    snapshot = container.graph.get_state(config)
+    if _has_pending_interrupt(snapshot):
+        raise HTTPException(status_code=409, detail="当前会话有待审批事项，请先在审批卡片处理（批准或拒绝），或新建会话。")
+
+    init_input = {
+        "thread_id": thread_id,
+        "access_dict": access.model_dump(),
+        "owner_user_id": thread_row["owner_user_id"],
+        "initiator_user_id": thread_row["initiator_user_id"],
+        "query": body.message,
+        "as_of_date": container.settings.as_of_date,
+        "quick_tags": body.quick_tags,
+        "degraded": container.is_degraded_mode,
+        "messages": [HumanMessage(content=body.message)],
+    }
+    return StreamingResponse(
+        _run_graph_sse(container.graph, init_input, config, thread_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/api/threads/{thread_id}/resume")
+def resume(
+    thread_id: str,
+    body: ResumeRequest,
+    access: AccessContext = Depends(get_current_access),
+    container: AppContainer = Depends(get_container),
+):
+    thread_row = _ensure_thread_record(thread_id, access, False, container.db_path)
+    # 审批角色硬校验：只有 reviewer 角色可审批
+    if access.role != "reviewer":
+        raise HTTPException(status_code=403, detail="无审批权限：只有售后主管（reviewer 角色）可执行审批")
+    # 职责分离：发起人不能批准自己的工单
+    if thread_row["initiator_user_id"] == access.user_id:
+        raise HTTPException(status_code=403, detail="发起人不能审批自己提交的工单")
+
+    run_id = f"resume-{uuid4().hex[:8]}"
+    config = container.runnable_config(thread_id, run_id)
+    snapshot = container.graph.get_state(config)
+    if not _has_pending_interrupt(snapshot):
+        raise HTTPException(status_code=409, detail="当前会话不在待审批状态（可能已完成审批或尚未发起审批）")
+
+    # 审批人 reviewer_id 强制写服务端 token 的 user_id
+    resume_payload = {"decision": body.decision, "reviewer_id": access.user_id, "comment": body.comment}
+    return StreamingResponse(
+        _run_graph_sse(container.graph, Command(resume=resume_payload), config, thread_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get("/api/threads/{thread_id}")
+def get_thread(
+    thread_id: str,
+    access: AccessContext = Depends(get_current_access),
+    container: AppContainer = Depends(get_container),
+):
+    thread_row = _ensure_thread_record(thread_id, access, False, container.db_path)
+    if thread_row["owner_user_id"] != access.user_id and access.role != "reviewer":
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    config = container.runnable_config(thread_id, f"get-{uuid4().hex[:6]}")
+    snapshot = container.graph.get_state(config)
+    values = snapshot.values or {}
+    pending = _has_pending_interrupt(snapshot)
+
+    if values.get("final_response"):
+        resp = dict(values["final_response"])
+    else:
+        d = values.get("draft") or {}
+        resp = {
+            "thread_id": thread_id,
+            "status": "completed",
+            "answer": d.get("answer", ""),
+            "draft_text": d.get("answer", ""),
+            "citations": _build_citations_from_values(values),
+            "meta": {},
+        }
+
+    resp["thread_id"] = thread_id
+    if pending:
+        rc = values.get("refund_calc") or {}
+        d = values.get("draft") or {}
+        resp["status"] = "waiting_approval"
+        resp["approval_status"] = "pending"
+        resp["answer"] = resp.get("draft_text") or d.get("answer", "")
+        resp["citations"] = _build_citations_from_values(values)
+        resp["proposal"] = {
+            "action_type": d.get("action_type"),
+            "action_summary": d.get("action_summary", ""),
+            "amount": rc.get("refund_amount", "0.00"),
+            "currency": rc.get("currency", "USD"),
+        }
+
+    # 附带已落库工单列表（供「已保存修改重读」验证与前端展示）
+    with get_conn(container.db_path) as conn:
+        tickets = [row_to_dict(r) for r in conn.execute("SELECT ticket_id, order_id, amount, currency, status, reviewer_id, review_comment, draft_text, approved_text, version FROM tickets WHERE thread_id = ?", (thread_id,)).fetchall()]
+    resp["persisted_tickets"] = tickets
+    return resp
+
+
+@router.post("/api/retrieval/debug")
+def retrieval_debug(
+    body: RetrievalDebugRequest,
+    access: AccessContext = Depends(get_current_access),
+    container: AppContainer = Depends(get_container),
+):
+    # ACL 权限过滤强制开启，忽略任何外部关过滤尝试（模型里根本没有该参数）
+    result = container.retrieval_service.debug_search(
+        body.query, access=access, site=body.site,
+        top_k=body.top_k, top_n=body.top_n, rerank=body.rerank,
+        as_of_date=container.settings.as_of_date,
+    )
+    return result
+
+
+@router.get("/api/metrics/overview")
+def metrics_overview(access: AccessContext = Depends(get_current_access), container: AppContainer = Depends(get_container)):
+    with get_conn(container.db_path) as conn:
+        total = conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0]
+        by_status = [row_to_dict(r) for r in conn.execute("SELECT status, COUNT(*) AS count FROM tickets GROUP BY status").fetchall()]
+        recent_logs = conn.execute("SELECT COUNT(*) FROM request_logs").fetchone()[0]
+        mock_fallbacks = conn.execute("SELECT COUNT(*) FROM request_logs WHERE degraded = 1").fetchone()[0]
+    return {
+        "total_tickets": total,
+        "tickets_by_status": by_status,
+        "total_runs": recent_logs,
+        "degraded_runs": mock_fallbacks,
+        "mode": container.settings.app_mode,
+    }
+
+
+@router.get("/api/health")
+def health():
+    return {"status": "ok"}

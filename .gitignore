@@ -35,3 +35,6 @@ web/dist/
 .idea/
 .vscode/
 .DS_Store
+
+# Literal unexpanded Windows var dirs if spawned from custom shells
+%SystemDrive%/

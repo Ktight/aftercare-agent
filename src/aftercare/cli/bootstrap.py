@@ -15,7 +15,8 @@ def main():
     args = parser.parse_args()
 
     settings = get_settings()
-    db_path = str(db_file_path())
+    is_pg = settings.db_backend.lower() == "postgres"
+    db_path = settings.database_url if is_pg else str(db_file_path())
     seed_info = seed_runtime_data(db_path)
 
     embedder = get_embedding_provider(settings)
@@ -26,6 +27,8 @@ def main():
         with get_conn(db_path) as conn:
             conn.execute("DELETE FROM chunks")
             conn.execute("DELETE FROM doc_hashes")
+        if settings.vector_store_backend == "chroma":
+            store.chroma_index.clear_all()
 
     stats = ingest_corpus(store, PROJECT_ROOT / "data" / "corpus", embedder, db_path=db_path)
     print("种子数据:", seed_info)
@@ -33,7 +36,8 @@ def main():
     print("知识库导入统计:", {k: v for k, v in stats.items() if k != "quarantine_details"})
     if stats.get("quarantined"):
         print("被隔离文档:", stats["quarantine_details"])
-    print("当前数据库路径:", db_path)
+    print(f"关系库后端: {settings.db_backend} | 稠密向量后端: {store.backend}")
+    print("当前数据库连接:", db_path)
 
 
 if __name__ == "__main__":

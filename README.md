@@ -1,6 +1,7 @@
 # 跨境电商售后工单辅助 Agent（Aftercare Agent）
 
 > **快速启动与完成度对账（先看这里）**：
+> - **四大组件扩展指南（向量库 Chroma/pgvector、切 PostgreSQL 自动建库表、飞书/企微个人 OAuth、跨会话长期记忆）**：见 **`docs/PG向量库长期记忆与飞书企微接入指南.md`**。默认向量索引已为 **Chroma 向量数据库**（本地持久化免 Docker）。
 > - 一键启动：直接双击项目根目录下的 `start_local.bat`（免 key 模拟对话 + 免费本地真实向量），浏览器打开 `http://localhost:8000`。
 > - 完成度与未做清单：看 **`docs/项目完成度清单与启动指南.md`**（逐项列出已完成证据、5 项未收尾项的原因与补齐成本、以及 5 项「故意不做的非目标」防面试吹错）。
 > - 真实浏览器验收：本机 Chrome 自动点击验收 9/9 步通过、0 控制台报错，报告与截图见 `reports/browser_ui_acceptance.md` 和 `reports/screenshots/`（复跑脚本 `scripts/browser_ui_acceptance.py`）。

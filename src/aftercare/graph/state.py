@@ -62,4 +62,5 @@ class AgentState(TypedDict, total=False):
     final_response: dict[str, Any] | None
     trace: Annotated[list[dict[str, Any]], operator.add]
     total_tokens: int
+    long_term_memories: list[dict[str, Any]]  # 跨会话长期记忆（仅历史参考，不覆盖实时事实）
     degraded: bool

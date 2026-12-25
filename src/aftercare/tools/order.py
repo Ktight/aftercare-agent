@@ -1,20 +1,17 @@
 """订单查询工具（纯函数 + LangChain @tool 包装）。只读，不含个人手机号等敏感字段。"""
-import sqlite3
 from datetime import date
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from aftercare.infra.db import db_file_path, parse_json_list, row_to_dict
+from aftercare.infra.db import get_conn, parse_json_list, row_to_dict
 from aftercare.schemas.tools import QueryOrderArgs
 
 
 def fetch_order_data(order_id: str, as_of_date: str | None = None, db_path=None) -> dict[str, Any]:
     clean_id = (order_id or "").strip().upper()
-    path = db_file_path(override=db_path) if db_path else db_file_path()
-    with sqlite3.connect(str(path)) as conn:
-        conn.row_factory = sqlite3.Row
+    with get_conn(str(db_path) if db_path else None) as conn:
         row = conn.execute("SELECT * FROM orders WHERE UPPER(order_id) = ?", (clean_id,)).fetchone()
     data = row_to_dict(row)
     if data is None:

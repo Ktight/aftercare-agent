@@ -15,9 +15,7 @@ venv/
 !.env.example
 
 # Local runtime databases & logs
-data/runtime/*.db
-data/runtime/*.db-*
-data/runtime/*.sqlite3
+data/runtime/
 data/models/
 data/quarantine/*
 !data/quarantine/.gitkeep

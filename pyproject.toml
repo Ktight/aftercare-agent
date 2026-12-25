@@ -22,6 +22,9 @@ dependencies = [
     "httpx",
     "onnxruntime",
     "tokenizers>=0.20,<1.0",
+    "chromadb",
+    "psycopg[binary]",
+    "langgraph-checkpoint-postgres",
 ]
 
 [project.optional-dependencies]

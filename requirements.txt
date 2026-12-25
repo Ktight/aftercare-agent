@@ -16,3 +16,6 @@ pytest-cov
 ruff
 onnxruntime
 tokenizers>=0.20,<1.0
+chromadb
+psycopg[binary]
+langgraph-checkpoint-postgres

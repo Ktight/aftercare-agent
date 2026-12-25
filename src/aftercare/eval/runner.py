@@ -104,14 +104,16 @@ def run_retrieval_evaluation(
     return {"summary": summary_rows, "failures": per_case_failures}
 
 
-def render_retrieval_report(result: dict, embedder_name: str, as_of_date: str) -> str:
+def render_retrieval_report(result: dict, embedder_name: str, as_of_date: str, vector_backend_name: str = "") -> str:
     lines = [
         "# 检索层消融评测报告",
         "",
         f"- 评测时间基准日期 `as_of_date`：{as_of_date}",
         f"- Embedding 提供方：`{embedder_name}`",
-        "- 注意：所有配置均强制开启 ACL 权限过滤；开关仅作用于「站点过滤」与「检索融合/重排」。",
     ]
+    if vector_backend_name:
+        lines.append(f"- 稠密向量索引后端：`{vector_backend_name}`（BM25 稀疏召回在统一关系库元数据上构建，RRF 融合后输出）")
+    lines.append("- 注意：所有配置均强制开启 ACL 权限过滤；开关仅作用于「站点过滤」与「检索融合/重排」。")
     if "mock_hash" in embedder_name:
         lines.append("- **特别说明**：当前向量使用 `mock_hash` 测试桩（非语义向量模型），仅验证检索与过滤管道连通性；正式语义检索指标请设置 `EMBEDDING_PROVIDER=local`（免费本地 bge 模型）或确认后的向量服务后重跑本报告。")
     lines.append("- **样本规模说明**：本报告基于仓库内置合成语料与标注用例实测生成，可用 `python -m aftercare.cli.run_eval` 一键复算；样本规模较小，指标反映当前测试集表现，不直接等同于生产大规模语料指标。")

@@ -1,9 +1,10 @@
 """FastAPI 路由（JWT 认证 + 权限隔离 + SSE 流式 + 审批中断恢复）。"""
+import html
 import json
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
@@ -305,3 +306,107 @@ def metrics_overview(access: AccessContext = Depends(get_current_access), contai
 @router.get("/api/health")
 def health():
     return {"status": "ok"}
+
+# ---------------- OAuth SSO 第三方登录（飞书 v3 PKCE / 企微扫码） ----------------
+
+@router.get("/api/auth/sso/providers")
+def sso_providers(container: AppContainer = Depends(get_container)):
+    from aftercare.infra.oauth_sso import sso_enabled_providers
+    return sso_enabled_providers(container.settings)
+
+
+@router.get("/api/auth/{provider}/login")
+def sso_login_redirect(provider: str, container: AppContainer = Depends(get_container)):
+    from aftercare.infra.oauth_sso import build_authorize_url
+
+    provider_l = provider.lower()
+    if provider_l not in ("feishu", "wecom"):
+        raise HTTPException(status_code=404, detail="不支持的 SSO 提供方（仅支持 feishu / wecom）")
+    try:
+        url, _state = build_authorize_url(provider_l, container.settings)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return RedirectResponse(url=url, status_code=302)
+
+
+def _sso_result_html(ok: bool, title: str, token: str | None = None, user_info: dict | None = None, status_code: int = 200) -> HTMLResponse:
+    safe_title = html.escape(title)
+    if ok and token and user_info:
+        payload_js = json.dumps({"token": token, "user": user_info}, ensure_ascii=False).replace("</", r"<\/")
+        body_html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{safe_title}</title></head>
+<body style="font-family:sans-serif;background:#f6f9ff;padding:40px;text-align:center">
+<h3>{safe_title}</h3><p>正在进入售后工作台...</p>
+<script>
+const payload = {payload_js};
+localStorage.setItem('aftercare_token', payload.token);
+localStorage.setItem('aftercare_user', JSON.stringify(payload.user));
+window.location.replace('/');
+</script>
+</body></html>"""
+    else:
+        body_html = f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>登录未成功</title></head>
+<body style="font-family:sans-serif;background:#f6f9ff;padding:40px;text-align:center">
+<h3 style="color:#c2410c">{safe_title}</h3>
+<p><a href="/">返回登录页</a></p>
+</body></html>"""
+    return HTMLResponse(content=body_html, status_code=status_code)
+
+
+@router.get("/api/auth/{provider}/callback")
+def sso_callback(
+    provider: str,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    container: AppContainer = Depends(get_container),
+):
+    from aftercare.infra.oauth_sso import authenticate_sso_user
+
+    provider_l = provider.lower()
+    if provider_l not in ("feishu", "wecom"):
+        return _sso_result_html(False, "不支持的 SSO 提供方", status_code=404)
+    if error:
+        return _sso_result_html(False, f"你已取消或拒绝了授权（{error}）", status_code=400)
+    if not code or not state:
+        return _sso_result_html(False, "回调缺少 code 或 state 参数", status_code=400)
+    try:
+        u = authenticate_sso_user(provider_l, code, state, container.settings, db_path=container.db_path)
+    except PermissionError as e:
+        return _sso_result_html(False, f"安全校验拦截：{e}", status_code=403)
+    except (ValueError, RuntimeError) as e:
+        return _sso_result_html(False, f"第三方登录未完成：{e}", status_code=400)
+    except Exception:
+        return _sso_result_html(False, "第三方登录处理异常，请检查应用配置与网络", status_code=500)
+
+    token = create_access_token(u, container.settings)
+    user_info = {"username": u.username, "role": u.role, "dept": u.dept, "clearance": u.clearance}
+    label = "飞书" if provider_l == "feishu" else "企业微信"
+    return _sso_result_html(True, f"已通过 {label} 身份验证", token=token, user_info=user_info)
+
+
+# ---------------- 跨会话长期记忆管理（仅本人可见、可清除） ----------------
+
+@router.get("/api/memory")
+def get_my_memories(
+    access: AccessContext = Depends(get_current_access),
+    container: AppContainer = Depends(get_container),
+):
+    from aftercare.memory.long_term import list_user_memories
+    items = list_user_memories(access.user_id, tenant_id=access.tenant_id, limit=20, db_path=container.db_path)
+    return {
+        "memories": items,
+        "note": "长期记忆仅作历史参考（历史订单结论快照与表达偏好），金额与订单状态始终以实时核算为准。",
+    }
+
+
+@router.delete("/api/memory/{memory_id}")
+def delete_my_memory(
+    memory_id: str,
+    access: AccessContext = Depends(get_current_access),
+    container: AppContainer = Depends(get_container),
+):
+    from aftercare.memory.long_term import delete_user_memory
+    ok = delete_user_memory(memory_id, access.user_id, db_path=container.db_path)
+    if not ok:
+        raise HTTPException(status_code=404, detail="记忆不存在或不属于当前账号")
+    return {"deleted": True}

@@ -1,19 +1,16 @@
 """商品 SKU 成分标签查询工具（只读）。"""
-import sqlite3
 from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from aftercare.infra.db import db_file_path, parse_json_list, row_to_dict
+from aftercare.infra.db import get_conn, parse_json_list, row_to_dict
 from aftercare.schemas.tools import QueryProductArgs
 
 
 def fetch_product_data(sku: str, db_path=None) -> dict[str, Any]:
     clean_sku = (sku or "").strip().upper()
-    path = db_file_path(override=db_path) if db_path else db_file_path()
-    with sqlite3.connect(str(path)) as conn:
-        conn.row_factory = sqlite3.Row
+    with get_conn(str(db_path) if db_path else None) as conn:
         row = conn.execute("SELECT * FROM products WHERE UPPER(sku) = ?", (clean_sku,)).fetchone()
     data = row_to_dict(row)
     if data is None:

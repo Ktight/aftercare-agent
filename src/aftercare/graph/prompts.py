@@ -65,6 +65,13 @@ def build_generate_prompt(
         else:
             lines.append(f"【已核实订单事实】未查到订单：{of.get('message', '订单不存在')}")
 
+    mems = state.get("long_term_memories") or []
+    if mems:
+        lines.append("\n【本账号跨会话长期记忆（历史快照，仅供参考）】")
+        lines.append("约束：以下仅为该用户过去交互留下的历史快照，可能已过期；订单当前状态、可退金额、可退性一律以上方【规则引擎事实摘要】和【已核实订单事实】为准，严禁把记忆中的旧金额当作本次退款金额。仅当用户询问『上次/之前』历史情况时可引用记忆并明确说是历史记录。")
+        for i, m in enumerate(mems[:6], start=1):
+            lines.append(f"历史记忆 {i}（{m.get('category', '')}）：{m.get('content', '')}")
+
     lines.append("\n【本轮参考资料（只能引用这里的 S 标签）】")
     if not chunks_for_prompt:
         lines.append("（本轮无可用参考资料）")

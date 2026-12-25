@@ -111,7 +111,7 @@ def main() -> int:
             page.locator(".input-bar button").click()
             page.locator(".pb-tag", has_text="SAFE_FIXED").first.wait_for(state="visible", timeout=30000)
             page.screenshot(path=str(SHOT_DIR / "05_safe_fixed_redline.png"), full_page=True)
-            record("5. 医疗功效红线触发 SAFE_FIXED 代码兜底", True, f"剧本标签={page.locator('.pb-tag').last.inner_text()}")
+            record("5. 医疗功效红线触发 SAFE_FIXED 代码兜底", True, f"剧本标签={page.locator('.ans-head .pb-tag').last.inner_text()}")
 
             # 5. 检索调试台：alice 看不到 L2 财务底价，fin_mgr 能看到
             page.locator(".tabs button", has_text="检索调试台").click()
@@ -139,6 +139,25 @@ def main() -> int:
             page.wait_for_timeout(1500)
             page.screenshot(path=str(SHOT_DIR / "08_metrics_overview.png"), full_page=True)
             record("8. 运行与指标页正常渲染", page.locator(".metric-card").count() == 3, page.locator(".metrics-tab").inner_text()[:120].replace("\n", " "))
+
+            # 9. 跨会话长期记忆真实浏览器验证：切回 alice 开全新会话问「上次 O-US-001」
+            page.select_option("select.user-select", "alice")
+            page.locator(".user-chip", has_text="alice").wait_for(state="visible", timeout=15000)
+            page.locator(".tabs button", has_text="工单处理台").click()
+            page.locator(".tabs button", has_text="新建工单会话").click()
+            page.locator(".input-bar textarea").fill("我上次 O-US-001 的退款后来怎么样了？")
+            page.locator(".input-bar button").click()
+            page.locator(".memory-item").first.wait_for(state="visible", timeout=20000)
+            # 等待本次回答气泡渲染完成（包含历史记录关键字或引用说明）
+            page.wait_for_timeout(1500)
+            ans_texts = page.locator(".answer-bubble").all_inner_texts()
+            last_ans = ans_texts[-1] if ans_texts else ""
+            mem_items = page.locator(".memory-item").all_inner_texts()
+            recalled = ("历史" in last_ans and "TK-" in last_ans) or any("TK-" in m for m in mem_items)
+            page.locator(".memory-panel").scroll_into_view_if_needed()
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(SHOT_DIR / "09_cross_session_memory_panel.png"), full_page=False)
+            record("9. 跨新会话记忆回放与前端记忆面板", recalled and len(mem_items) >= 1, f"长期记忆面板条数={len(mem_items)}，新会话回答含历史工单信息={recalled}")
         finally:
             browser.close()
 

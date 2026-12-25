@@ -48,6 +48,7 @@ def build_sql_where(
     as_of_date: str | None = None,
     doc_types: list[str] | None = None,
     use_site_filter: bool = True,
+    dialect: str = "sqlite",
 ) -> tuple[str, list[Any]]:
     """生成与 is_chunk_allowed 语义一致的 SQL WHERE 子句（不含前导 WHERE），实现数据库层预过滤。
 
@@ -62,11 +63,17 @@ def build_sql_where(
     params.append(access.clearance)
 
     # 角色白名单：空数组表示不限角色；非空需包含 access.role
-    clauses.append("(json_array_length(allowed_roles) = 0 OR EXISTS (SELECT 1 FROM json_each(allowed_roles) WHERE value = ?))")
+    if dialect == "postgres":
+        clauses.append("(COALESCE(jsonb_array_length(allowed_roles::jsonb), 0) = 0 OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(allowed_roles::jsonb) AS x(val) WHERE x.val = ?))")
+    else:
+        clauses.append("(json_array_length(allowed_roles) = 0 OR EXISTS (SELECT 1 FROM json_each(allowed_roles) WHERE value = ?))")
     params.append(access.role)
 
     # 部门白名单：空数组表示不限部门
-    clauses.append("(json_array_length(allowed_depts) = 0 OR EXISTS (SELECT 1 FROM json_each(allowed_depts) WHERE value = ?))")
+    if dialect == "postgres":
+        clauses.append("(COALESCE(jsonb_array_length(allowed_depts::jsonb), 0) = 0 OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(allowed_depts::jsonb) AS y(val) WHERE y.val = ?))")
+    else:
+        clauses.append("(json_array_length(allowed_depts) = 0 OR EXISTS (SELECT 1 FROM json_each(allowed_depts) WHERE value = ?))")
     params.append(access.dept)
 
     if use_site_filter and site is not None:

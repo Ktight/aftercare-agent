@@ -7,6 +7,8 @@ from pathlib import Path
 _TEST_TMP = tempfile.mkdtemp(prefix="aftercare_pytest_")
 os.environ["APP_MODE"] = "mock"
 os.environ["EMBEDDING_PROVIDER"] = "mock_hash"
+os.environ["VECTOR_STORE_BACKEND"] = "sqlite"
+os.environ["DB_BACKEND"] = "sqlite"
 os.environ["AUTH_SECRET_KEY"] = "pytest-secret-key-32-bytes-minimum-length!"
 os.environ["SQLITE_DB_PATH"] = str(Path(_TEST_TMP) / "default_test.db")
 os.environ["CHECKPOINT_DB_PATH"] = str(Path(_TEST_TMP) / "default_cp.db")

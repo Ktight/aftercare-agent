@@ -39,6 +39,13 @@
           <button class="btn primary" :disabled="loggingIn" @click="manualLogin">登录</button>
         </div>
         <p v-if="loginError" class="error-text">{{ loginError }}</p>
+        <div v-if="ssoProviders.feishu || ssoProviders.wecom" class="sso-box">
+          <p class="muted small">或使用企业第三方身份登录（角色与权限以本系统本地授权表为准）：</p>
+          <div class="sso-btns">
+            <button v-if="ssoProviders.feishu" class="btn sso-btn" @click="goSso('feishu')">使用飞书账号登录</button>
+            <button v-if="ssoProviders.wecom" class="btn sso-btn" @click="goSso('wecom')">使用企业微信扫码登录</button>
+          </div>
+        </div>
       </div>
     </main>
 
@@ -134,6 +141,20 @@
             <h3>规则引擎核算结果</h3>
             <p class="small">{{ factsSummary.explanation_brief }}</p>
           </div>
+
+          <div class="panel memory-panel">
+            <div class="memory-head">
+              <h3>跨会话长期记忆（仅本账号可见）</h3>
+              <button class="link-btn" @click="loadMemories">刷新</button>
+            </div>
+            <p class="muted tiny">记录历史订单结论快照与显式表达偏好，跨新会话可参考；历史快照不覆盖实时金额核算。</p>
+            <div v-if="memories.length === 0" class="muted small">暂无记忆。完成一次订单咨询后自动沉淀，可在新会话问「我上次 O-US-001 的退款怎样了」验证。</div>
+            <div v-for="m in memories" :key="m.memory_id" class="memory-item">
+              <span class="mem-tag">{{ m.category === 'order_history' ? '历史订单' : '风格偏好' }}</span>
+              <p class="tiny memory-text">{{ m.content }}</p>
+              <button class="link-btn danger-link" @click="removeMemory(m.memory_id)">删除此条记忆</button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -176,7 +197,7 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, watch, nextTick } from 'vue'
+import { ref, computed, reactive, watch, nextTick, onMounted } from 'vue'
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 const token = ref(localStorage.getItem('aftercare_token') || '')
@@ -217,6 +238,38 @@ const debugQuery = ref('退货窗口')
 const debugSite = ref('')
 const debugResult = ref({})
 const metrics = ref({})
+const memories = ref([])
+const ssoProviders = ref({ feishu: false, wecom: false })
+
+onMounted(async () => {
+  try {
+    const r = await fetch(`${API_BASE}/api/auth/sso/providers`)
+    if (r.ok) ssoProviders.value = await r.json()
+  } catch (_) {}
+  if (token.value) loadMemories()
+})
+
+function goSso(provider) {
+  window.location.href = `${API_BASE}/api/auth/${provider}/login`
+}
+
+async function loadMemories() {
+  if (!token.value) return
+  try {
+    const res = await apiFetch('/api/memory')
+    const j = await res.json()
+    memories.value = j.memories || []
+  } catch (_) {}
+}
+
+async function removeMemory(memoryId) {
+  try {
+    await apiFetch(`/api/memory/${encodeURIComponent(memoryId)}`, { method: 'DELETE' })
+    memories.value = memories.value.filter(m => m.memory_id !== memoryId)
+  } catch (e) {
+    alert(e.message || '删除失败')
+  }
+}
 
 const quickTagOptions = ['退货退款', '取消订单', '成分咨询', '物流破损', '催促进度']
 const examples = [
@@ -415,6 +468,7 @@ async function sendChat() {
     items.value.push({ kind: 'error', text: e.message })
   } finally {
     busy.value = false
+    loadMemories()
   }
 }
 
@@ -437,6 +491,7 @@ async function doResume(decision) {
     items.value.push({ kind: 'error', text: e.message })
   } finally {
     busy.value = false
+    loadMemories()
   }
 }
 

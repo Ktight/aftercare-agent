@@ -21,6 +21,29 @@ class Settings(BaseSettings):
 
     app_mode: str = Field(default="mock", validation_alias="APP_MODE")
 
+    # Relational DB: "sqlite" (default local zero-config) or "postgres"
+    db_backend: str = Field(default="sqlite", validation_alias="DB_BACKEND")
+    database_url: str = Field(default="postgresql://postgres:postgres@127.0.0.1:5432/aftercare", validation_alias="DATABASE_URL")
+
+    # Dense vector index: "chroma" (default real vector DB, embedded local disk) / "sqlite" (in-process cosine) / "pgvector"
+    vector_store_backend: str = Field(default="chroma", validation_alias="VECTOR_STORE_BACKEND")
+    chroma_persist_dir: str = Field(default="", validation_alias="CHROMA_PERSIST_DIR")  # empty => derived alongside sqlite db
+
+    # Long-term cross-session memory (whitelisted facts/snapshots only, never overrides live order facts)
+    long_term_memory_enabled: bool = Field(default=True, validation_alias="LONG_TERM_MEMORY_ENABLED")
+    long_term_memory_limit: int = Field(default=8, validation_alias="LONG_TERM_MEMORY_LIMIT")
+
+    # OAuth SSO (Feishu personal/team app & WeCom internal app; secrets only via env vars)
+    feishu_app_id: str = Field(default="", validation_alias="FEISHU_APP_ID")
+    feishu_app_secret: str = Field(default="", validation_alias="FEISHU_APP_SECRET")
+    feishu_redirect_uri: str = Field(default="http://localhost:8000/api/auth/feishu/callback", validation_alias="FEISHU_REDIRECT_URI")
+    feishu_scope: str = Field(default="", validation_alias="FEISHU_SCOPE")  # optional extra scopes; empty avoids 20027 if not enabled in console
+
+    wecom_corpid: str = Field(default="", validation_alias="WECOM_CORPID")
+    wecom_secret: str = Field(default="", validation_alias="WECOM_SECRET")
+    wecom_agentid: str = Field(default="", validation_alias="WECOM_AGENTID")
+    wecom_redirect_uri: str = Field(default="http://localhost:8000/api/auth/wecom/callback", validation_alias="WECOM_REDIRECT_URI")
+
     # SQLite local default (works without Docker)
     sqlite_db_path: str = Field(default="data/runtime/aftercare.db", validation_alias="SQLITE_DB_PATH")
     checkpoint_db_path: str = Field(default="data/runtime/checkpoints.db", validation_alias="CHECKPOINT_DB_PATH")

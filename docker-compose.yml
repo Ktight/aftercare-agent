@@ -7,10 +7,12 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # 默认 mock（无 Chat API 费用），但向量检索使用免费本地 bge ONNX 模型
+      # 默认 mock 对话（0 API 费用）+ 免费本地 bge ONNX 向量 + Chroma 向量库
       APP_MODE: ${APP_MODE:-mock}
       EMBEDDING_PROVIDER: local
       LOCAL_EMBEDDING_BACKEND: onnx
+      DB_BACKEND: ${DB_BACKEND:-sqlite}
+      VECTOR_STORE_BACKEND: ${VECTOR_STORE_BACKEND:-chroma}
       # 接入真实 DeepSeek 时，在宿主机终端 export 后启动 compose（不要把 key 写进本文件）
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}

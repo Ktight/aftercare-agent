@@ -1,24 +1,30 @@
-"""SQLite 数据访问层（本地零 Docker 可运行；提供事务原子性与唯一约束幂等）。"""
+"""数据访问层：同时支持 SQLite（本地零配置默认）与 PostgreSQL（DB_BACKEND=postgres 或传入 postgres:// DSN）。
+
+切换 PostgreSQL 无需手工写 SQL 建表：
+- init_tables() 在 postgres 模式下自动连接实例维护库，若目标 database 不存在则自动 CREATE DATABASE；
+- 自动执行 CREATE EXTENSION IF NOT EXISTS vector（用于 pgvector 后端）、全部 CREATE TABLE IF NOT EXISTS 与列迁移（ADD COLUMN IF NOT EXISTS）。
+"""
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlparse
 
 from aftercare.infra.settings import Settings, get_settings
 
 DDL = """
-PRAGMA journal_mode=WAL;
-PRAGMA foreign_keys=ON;
-
 CREATE TABLE IF NOT EXISTS users (
     user_id TEXT PRIMARY KEY,
     username TEXT UNIQUE NOT NULL,
     password_hash TEXT NOT NULL,
     role TEXT NOT NULL,
     dept TEXT NOT NULL,
-    clearance INTEGER NOT NULL
+    clearance INTEGER NOT NULL,
+    sso_provider TEXT NOT NULL DEFAULT '',
+    sso_subject TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS chunks (
@@ -103,6 +109,19 @@ CREATE TABLE IF NOT EXISTS threads_meta (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS memories (
+    memory_id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL,
+    tenant_id TEXT NOT NULL DEFAULT 'local',
+    category TEXT NOT NULL,
+    content TEXT NOT NULL,
+    source_thread_id TEXT NOT NULL DEFAULT '',
+    source_order_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memories_owner ON memories(owner_user_id, tenant_id);
+
 CREATE TABLE IF NOT EXISTS request_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     thread_id TEXT NOT NULL,
@@ -122,21 +141,105 @@ CREATE TABLE IF NOT EXISTS request_logs (
 """
 
 
-def db_file_path(settings: Settings | None = None, override: str | Path | None = None) -> Path:
-    if override is not None:
-        p = Path(override)
-        if not p.is_absolute():
-            p = (get_settings().abs_path("") / p).resolve()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        return p
-    settings = settings or get_settings()
-    return settings.abs_path(settings.sqlite_db_path)
+def _to_pg_ddl_list() -> list[str]:
+    """将通用建表 DDL 转成 PostgreSQL 方言（自增主键与索引）。每条独立执行兼容 psycopg3。"""
+    stmts = [s.strip() for s in DDL.split(";") if s.strip()]
+    pg_stmts = []
+    for s in stmts:
+        s_pg = s.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY")
+        pg_stmts.append(s_pg)
+    return pg_stmts
+
+
+PG_EXTRA_MIGRATIONS = [
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS sso_provider TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS sso_subject TEXT NOT NULL DEFAULT ''",
+]
+
+
+def is_postgres_target(db_path: str | Path | None = None) -> bool:
+    s = str(db_path) if db_path is not None else ""
+    if s.startswith(("postgresql://", "postgres://")):
+        return True
+    return db_path is None and get_settings().db_backend.lower() == "postgres"
+
+
+def get_postgres_dsn(db_path: str | Path | None = None, settings: Settings | None = None) -> str:
+    s = str(db_path) if db_path is not None else ""
+    if s.startswith(("postgresql://", "postgres://")):
+        return s
+    return (settings or get_settings()).database_url
+
+
+class PGRow(dict):
+    """同时支持 row['col'] 与 row[0]（位置下标）及 row.keys() 的行对象，兼容现有所有取值写法。"""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+class PGCursorWrapper:
+    def __init__(self, cur):
+        self._cur = cur
+
+    def fetchone(self):
+        row = self._cur.fetchone()
+        return PGRow(row) if row is not None else None
+
+    def fetchall(self) -> list[PGRow]:
+        return [PGRow(r) for r in self._cur.fetchall()]
+
+    @property
+    def rowcount(self) -> int:
+        return self._cur.rowcount
+
+
+class PGConnWrapper:
+    """把 psycopg3 连接包装成接近 sqlite3.Connection 的接口（自动把 ? 占位符替换为 %s）。"""
+
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql: str, params=()):
+        clean_sql = sql.strip()
+        if clean_sql.upper().startswith("PRAGMA"):
+            return None
+        cur = self._conn.cursor()
+        cur.execute(clean_sql.replace("?", "%s"), tuple(params) if params is not None else ())
+        return PGCursorWrapper(cur)
+
+    def executemany(self, sql: str, seq_of_params) -> None:
+        cur = self._conn.cursor()
+        cur.executemany(sql.strip().replace("?", "%s"), [tuple(p) for p in seq_of_params])
+
+    def executescript(self, script: str) -> None:
+        for stmt in script.split(";"):
+            if stmt.strip():
+                self._conn.execute(stmt.strip())
 
 
 @contextmanager
-def get_conn(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
-    """打开连接并在退出时自动提交或回滚，保证事务原子性。"""
-    path = db_file_path(override=db_path) if db_path is not None else db_file_path()
+def get_conn(db_path: str | Path | None = None, settings: Settings | None = None) -> Iterator[Any]:
+    """打开连接并在退出时自动提交或回滚；根据目标自动选择 SQLite 或 PostgreSQL。"""
+    if is_postgres_target(db_path):
+        import psycopg
+        from psycopg.rows import dict_row
+
+        dsn = get_postgres_dsn(db_path, settings=settings)
+        conn = psycopg.connect(dsn, row_factory=dict_row, connect_timeout=10)
+        try:
+            yield PGConnWrapper(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        return
+
+    path = db_file_path(override=db_path) if db_path is not None else db_file_path(settings)
     conn = sqlite3.connect(str(path), timeout=30.0, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON;")
@@ -151,32 +254,98 @@ def get_conn(db_path: str | Path | None = None) -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def init_tables(db_path: str | Path | None = None) -> None:
-    path = db_file_path(override=db_path) if db_path is not None else db_file_path()
+_SAFE_DB_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+
+
+def _ensure_postgres_database_exists(dsn: str) -> None:
+    """连接同实例的维护库（优先 postgres，兜底 template1），若目标库不存在则自动创建。库名严格白名单防注入。"""
+    import psycopg
+
+    u = urlparse(dsn)
+    dbname = (u.path or "/").lstrip("/") or "aftercare"
+    if not _SAFE_DB_NAME.match(dbname):
+        raise ValueError(f"PostgreSQL 数据库名不符合安全命名规则（仅字母数字下划线）：{dbname!r}")
+    host = u.hostname or "127.0.0.1"
+    port = u.port or 5432
+    user = u.username or "postgres"
+    password = u.password
+
+    for maint_db in ("postgres", "template1"):
+        maint_url = f"postgresql://{user}" + (f":{password}" if password is not None else "") + f"@{host}:{port}/{maint_db}"
+        try:
+            with psycopg.connect(maint_url, autocommit=True, connect_timeout=8) as mconn:
+                row = mconn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dbname,)).fetchone()
+                if row is None:
+                    mconn.execute(f'CREATE DATABASE "{dbname}" ENCODING \'UTF8\'')
+                    print(f"[postgres] 已自动创建数据库: {dbname}", flush=True)
+                return
+        except Exception as e:
+            print(f"[postgres] 连接维护库 {maint_db} 创建数据库尝试失败：{type(e).__name__}: {e}", flush=True)
+    raise RuntimeError("无法连接 PostgreSQL 实例创建目标数据库，请确认数据库服务已启动且账号有 CREATEDB 权限")
+
+
+def init_tables(db_path: str | Path | None = None, settings: Settings | None = None) -> None:
+    if is_postgres_target(db_path):
+        dsn = get_postgres_dsn(db_path, settings=settings)
+        _ensure_postgres_database_exists(dsn)
+        with get_conn(dsn, settings=settings) as conn:
+            try:
+                conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            except Exception as e:
+                print(f"[postgres] pgvector 扩展创建跳过（若 VECTOR_STORE_BACKEND=pgvector 则必须安装 pgvector）：{e}", flush=True)
+                if settings and settings.vector_store_backend == "pgvector":
+                    raise
+            for stmt in _to_pg_ddl_list():
+                conn.execute(stmt)
+            for m in PG_EXTRA_MIGRATIONS:
+                conn.execute(m)
+        return
+
+    path = db_file_path(settings=settings, override=db_path)
     with sqlite3.connect(str(path)) as conn:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
         conn.executescript(DDL)
+        # 兼容历史数据库文件：为老库 users 表补齐 SSO 绑定列（幂等）
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+        for col_name in ("sso_provider", "sso_subject"):
+            if col_name not in cols:
+                conn.execute(f"ALTER TABLE users ADD COLUMN {col_name} TEXT NOT NULL DEFAULT ''")
         conn.commit()
+
+
+def db_file_path(settings: Settings | None = None, override: str | Path | None = None) -> Path:
+    if override is not None:
+        p = Path(override)
+        if not p.is_absolute():
+            p = (get_settings().abs_path("") / p).resolve()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        return p
+    settings = settings or get_settings()
+    return settings.abs_path(settings.sqlite_db_path)
 
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
-def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
+def row_to_dict(row) -> dict[str, Any] | None:
     if row is None:
         return None
     return {k: row[k] for k in row.keys()}
 
 
-def rows_to_dicts(rows: list[sqlite3.Row]) -> list[dict[str, Any]]:
+def rows_to_dicts(rows: list) -> list[dict[str, Any]]:
     return [{k: r[k] for k in r.keys()} for r in rows]
 
 
-def parse_json_list(raw: str | None) -> list:
+def parse_json_list(raw) -> list:
     if not raw:
         return []
+    if isinstance(raw, list):
+        return raw
     try:
         v = json.loads(raw)
         return v if isinstance(v, list) else []
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, TypeError):
         return []

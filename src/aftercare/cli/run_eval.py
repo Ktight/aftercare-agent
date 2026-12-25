@@ -30,7 +30,7 @@ def main():
     eval_access = AccessContext(user_id="eval-boss", username="boss", role="reviewer", dept="service", clearance=2)
 
     result = run_retrieval_evaluation(rs, cases, eval_access, settings.as_of_date, k=5)
-    md = render_retrieval_report(result, embedder.provider_name, settings.as_of_date)
+    md = render_retrieval_report(result, embedder.provider_name, settings.as_of_date, vector_backend_name=store.backend)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

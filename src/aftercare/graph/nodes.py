@@ -8,6 +8,7 @@ from langgraph.types import interrupt
 
 from aftercare.graph.prompts import PROMPT_VERSION, build_safe_fixed_output
 from aftercare.infra.db import get_conn, utc_now_iso
+from aftercare.memory.long_term import load_user_memories, save_session_memories
 from aftercare.schemas.messages import ORDER_ID_REGEX, GenerateOutput
 from aftercare.schemas.security import AccessContext
 from aftercare.security.content_safety import DISCLAIMER, SAFETY_RULE_VERSION, check_input_content, filter_output_text
@@ -203,10 +204,23 @@ def ensure_order_facts(state: dict, config) -> dict:
     trace_ev = _trace_event("ensure_order_facts", t0, order_found=bool(order_facts and order_facts.get("found")))
     if note:
         trace_ev["note"] = note
+    memories: list = []
+    if cfg.get("long_term_memory_enabled", True) and state.get("owner_user_id"):
+        try:
+            memories = load_user_memories(
+                str(state.get("owner_user_id")),
+                tenant_id=(state.get("access_dict") or {}).get("tenant_id", "local"),
+                limit=int(cfg.get("long_term_memory_limit", 8)),
+                db_path=db_path,
+            )
+        except Exception:
+            memories = []
+
     return {
         "order_facts": order_facts,
         "site": site,
         "refund_calc": refund_calc,
+        "long_term_memories": memories,
         "trace": [trace_ev],
     }
 
@@ -583,6 +597,7 @@ def finalize(state: dict, config) -> dict:
         "ticket": ticket_info,
         "playbook_type": state.get("playbook_type", "DIRECT_CLEAR"),
         "meta": {
+            "long_term_memory_loaded": len(state.get("long_term_memories") or []),
             "retrieval_retry_count": state.get("retrieval_retry_count", 0),
             "generation_retry_count": state.get("generation_retry_count", 0),
             "tool_trace": state.get("tool_trace", [])[-6:],
@@ -593,6 +608,20 @@ def finalize(state: dict, config) -> dict:
             "llm_token_usage": getattr(cfg.get("model_adapter"), "token_usage", 0),
         },
     }
+
+    # 写入白名单跨会话长期记忆（失败不影响主流程）
+    saved_mem_count = 0
+    if cfg.get("long_term_memory_enabled", True):
+        try:
+            saved_mem_count = save_session_memories(
+                state,
+                as_of_date=state.get("as_of_date") or cfg.get("as_of_date", "2026-12-24"),
+                db_path=db_path,
+                max_items=int(cfg.get("long_term_memory_limit", 8)),
+            )
+        except Exception:
+            saved_mem_count = 0
+    final_resp["meta"]["long_term_memories_saved"] = saved_mem_count
 
     # 落 request_logs（落日志前强制脱敏，失败不影响主流程）
     try:

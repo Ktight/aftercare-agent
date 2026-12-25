@@ -26,8 +26,19 @@ from aftercare.graph.state import AgentState
 from aftercare.tools.registry import MODEL_TOOLS
 
 
-def build_checkpointer(checkpoint_db_path: str | Path):
-    """本地 SQLite Checkpointer：持久化到磁盘文件，支持进程重启后恢复审批中断。"""
+def build_checkpointer(checkpoint_db_path: str | Path | None = None, postgres_dsn: str | None = None):
+    """创建 Checkpointer：默认本地 SQLite 持久化；传入 postgres_dsn 时使用 PostgreSQL Checkpointer（自动建表）。"""
+    if postgres_dsn:
+        import psycopg
+        from langgraph.checkpoint.postgres import PostgresSaver
+        from psycopg.rows import dict_row
+
+        conn = psycopg.connect(postgres_dsn, autocommit=True, prepare_threshold=0, row_factory=dict_row, connect_timeout=10)
+        saver = PostgresSaver(conn)
+        saver.setup()
+        return saver, conn
+    if checkpoint_db_path is None:
+        raise ValueError("必须提供 checkpoint_db_path 或 postgres_dsn")
     path = Path(checkpoint_db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False)
@@ -41,6 +52,7 @@ def build_graph(
     *,
     checkpointer=None,
     checkpoint_db_path: str | Path | None = None,
+    postgres_dsn: str | None = None,
 ):
     builder = StateGraph(AgentState)
     prebuilt_tool_node = ToolNode(MODEL_TOOLS)

@@ -1,0 +1,33 @@
+# PostgreSQL + pgvector 叠加编排文件
+# 用法（一键启动 PG 并自动切到 PG/pgvector 后端，自动建扩展、自动建表、自动灌种子）：
+#   docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: aftercare-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_pg_password_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-aftercare}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-aftercare}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  aftercare-app:
+    environment:
+      DB_BACKEND: postgres
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-local_pg_password_change_me}@postgres:5432/${POSTGRES_DB:-aftercare}
+      # 默认用 pgvector 专用向量扩展；也可改为 chroma（关系库 PG + 向量 Chroma 的异构组合）
+      VECTOR_STORE_BACKEND: ${VECTOR_STORE_BACKEND:-pgvector}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pg_data:

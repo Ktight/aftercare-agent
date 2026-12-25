@@ -102,3 +102,15 @@ h1 { font-size: 20px; margin: 0; color: #0f172a; }
   .workbench { grid-template-columns: 1fr; }
   .debug-grid { grid-template-columns: repeat(2, 1fr); }
 }
+
+.sso-box { margin-top: 16px; border-top: 1px dashed #dbe3f0; padding-top: 14px; }
+.sso-btns { display: flex; gap: 10px; flex-wrap: wrap; }
+.sso-btn { background: #eef4ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; }
+.sso-btn:hover { background: #dbeafe; }
+.memory-panel { margin-top: 14px; }
+.memory-head { display: flex; justify-content: space-between; align-items: center; }
+.memory-item { border-top: 1px solid #eef2f7; padding: 8px 0; }
+.memory-text { margin: 6px 0 4px; line-height: 1.5; color: #334155; }
+.danger-link { color: #dc2626; }
+
+.mem-tag { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #eef2ff; color: #4338ca; }

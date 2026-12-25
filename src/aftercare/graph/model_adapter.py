@@ -135,6 +135,25 @@ class RuleMockAdapter:
         rc = state.get("refund_calc") or {}
         q = state.get("query", "")
 
+        # 跨会话长期记忆回放演示：询问「上次/之前」时优先引用本账号历史快照，且绝不因此建新工单（REPLY_ONLY）
+        mems = state.get("long_term_memories") or []
+        if any(k in q for k in ("上次", "之前", "历史", "以前")) and mems:
+            parts_m = ["根据您本账号的历史记录（仅为历史快照，以当前核实为准）："]
+            for m in mems[:2]:
+                parts_m.append("- " + str(m.get("content", "")))
+            if of.get("found"):
+                parts_m.append(f"本次实时查询到的该订单当前状态为 {of.get('status')}（{of.get('site')} 站）。")
+            st_tags = []
+            if s1:
+                parts_m.append("现行政策参考：[S1]")
+                st_tags = [s1]
+            return GenerateOutput(
+                answer="\n".join(parts_m),
+                source_tags=st_tags,
+                action_type="REPLY_ONLY",
+                action_summary="基于本账号跨会话历史记忆与实时状态回答，不新建工单",
+            )
+
         # 无依据/证据不足兜底文案（由 generate 对 insufficient 调 SAFE_FIXED，正常不会到这）
         parts: list[str] = []
         cites: list[str] = []

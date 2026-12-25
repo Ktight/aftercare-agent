@@ -60,7 +60,7 @@ def ingest_corpus(
 
         # 2. 组合哈希判断（正文 + ACL 权限标签 + 向量模型标识）：权限收紧或换向量模型都会触发重算更新
         doc_hash = combined_doc_hash(raw_text, meta, embedder_id=getattr(embedder, "provider_name", ""))
-        if store.get_doc_combined_hash(doc_id) == doc_hash:
+        if store.get_doc_combined_hash(doc_id) == doc_hash and store.has_doc_vectors(doc_id):
             stats["skipped"] += 1
             continue
 

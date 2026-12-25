@@ -238,20 +238,61 @@ class LangChainLiveAdapter:
         base = settings.llm_base_url.rstrip("/")
         if base not in settings.allowed_llm_whitelist():
             raise PermissionError(f"模型出域白名单拦截：{base} 不在 ALLOWED_LLM_BASE_URLS 中，拒绝外发")
-        self._llm = ChatOpenAI(
-            model=settings.llm_model,
-            api_key=settings.llm_api_key,
-            base_url=base,
-            timeout=settings.llm_timeout_seconds,
-            max_retries=settings.llm_max_retries,
-            temperature=0.2,
-            max_tokens=settings.llm_max_tokens,
-        )
+        extra_body = {}
+        # DeepSeek 现行模型（如 deepseek-flash）默认开启思考模式且忽略 temperature；
+        # 本项目的抽取/工具选择/结构化答复任务默认关闭思考模式，省输出 token 并规避多轮工具调用必须回传 reasoning_content 的限制。
+        is_deepseek = "deepseek" in settings.llm_model.lower() or "deepseek.com" in base
+        self._thinking_disabled = settings.llm_thinking_mode.lower() == "disabled" and is_deepseek
+        if is_deepseek:
+            extra_body["thinking"] = {"type": "disabled" if self._thinking_disabled else "enabled"}
+        llm_kwargs = {
+            "model": settings.llm_model,
+            "api_key": settings.llm_api_key,
+            "base_url": base,
+            "timeout": settings.llm_timeout_seconds,
+            "max_retries": settings.llm_max_retries,
+            "max_tokens": settings.llm_max_tokens,
+        }
+        if self._thinking_disabled or not is_deepseek:
+            llm_kwargs["temperature"] = 0.2
+        if extra_body:
+            llm_kwargs["extra_body"] = extra_body
+        self._llm = ChatOpenAI(**llm_kwargs)
         self._tools_llm = self._llm.bind_tools(MODEL_TOOLS)
         self._method = settings.llm_structured_method
         self.call_budget = int(settings.llm_call_budget)
         self.call_count = 0
         self.token_usage = 0
+        self.usage_stats = {
+            "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+            "cache_read_tokens": 0, "cache_miss_tokens": 0,
+        }
+
+    def _record_usage(self, msg) -> None:
+        """从 AIMessage 提取真实 token 用量（含缓存命中细分），累计到进程级统计。"""
+        if msg is None:
+            return
+        um = getattr(msg, "usage_metadata", None) or {}
+        rm = getattr(msg, "response_metadata", None) or {}
+        tu = rm.get("token_usage") or {}
+        inp = int(um.get("input_tokens") or tu.get("prompt_tokens") or 0)
+        out = int(um.get("output_tokens") or tu.get("completion_tokens") or 0)
+        tot = int(um.get("total_tokens") or tu.get("total_tokens") or (inp + out))
+        in_details = um.get("input_token_details") or {}
+        p_details = tu.get("prompt_tokens_details") or {}
+        cache_hit = int(
+            in_details.get("cache_read") or tu.get("prompt_cache_hit_tokens") or p_details.get("cached_tokens") or 0
+        )
+        cache_miss = int(tu.get("prompt_cache_miss_tokens") or max(inp - cache_hit, 0))
+        self.usage_stats["input_tokens"] += inp
+        self.usage_stats["output_tokens"] += out
+        self.usage_stats["total_tokens"] += tot
+        self.usage_stats["cache_read_tokens"] += cache_hit
+        self.usage_stats["cache_miss_tokens"] += cache_miss
+        self.token_usage += tot
+
+    def get_usage_summary(self) -> dict:
+        return {"calls": self.call_count, **self.usage_stats}
 
     def _check_budget(self) -> None:
         if self.call_count >= self.call_budget:
@@ -261,12 +302,25 @@ class LangChainLiveAdapter:
     def _structured(self, schema, messages):
         self._check_budget()
         try:
-            r = self._llm.with_structured_output(schema, method=self._method)
-            return r.invoke(messages)
+            r = self._llm.with_structured_output(schema, method=self._method, include_raw=True)
+            res = r.invoke(messages)
+            raw = res.get("raw") if isinstance(res, dict) else None
+            self._record_usage(raw)
+            parsed = res.get("parsed") if isinstance(res, dict) else res
+            if parsed is not None:
+                return parsed
+            raise ValueError(f"结构化解析返回空值：{res.get('parsing_error') if isinstance(res, dict) else ''}")
         except Exception:
-            # 网关兼容兜底：切 json_mode 或 prompt 方法
-            r = self._llm.with_structured_output(schema, method="json_mode")
-            return r.invoke(messages)
+            # 网关兼容兜底：切 json_mode；若第一次已发请求再失败重试，须再扣一次预算
+            self._check_budget()
+            r = self._llm.with_structured_output(schema, method="json_mode", include_raw=True)
+            res = r.invoke(messages)
+            raw = res.get("raw") if isinstance(res, dict) else None
+            self._record_usage(raw)
+            parsed = res.get("parsed") if isinstance(res, dict) else res
+            if parsed is None:
+                raise ValueError(f"json_mode 兜底仍未解析出有效结构：{res.get('parsing_error') if isinstance(res, dict) else ''}")
+            return parsed
 
     def parse_request(self, state: dict, quick_tags: list[str]) -> ParsedRequest:
         sys_text = (
@@ -280,7 +334,9 @@ class LangChainLiveAdapter:
         from langchain_core.messages import SystemMessage
         msgs = [SystemMessage(content="你是售后信息查询助手，可按需调用 query_order 或 query_product_sku 查询事实。查询完后用简短文字说明。")] + messages
         self._check_budget()
-        return self._tools_llm.invoke(msgs)
+        res = self._tools_llm.invoke(msgs)
+        self._record_usage(res)
+        return res
 
     def rewrite_query(self, state: dict) -> RewriteOutput:
         from langchain_core.messages import HumanMessage, SystemMessage

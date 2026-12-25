@@ -611,7 +611,7 @@ def finalize(state: dict, config) -> dict:
                     state.get("thread_id", ""), state.get("owner_user_id", ""), cfg.get("run_id", ""),
                     safe_query, state.get("intent", ""), state.get("playbook_type", ""),
                     1 if state.get("degraded") else 0, json.dumps(final_resp, ensure_ascii=False),
-                    safe_trace, int(total_latency), int(state.get("total_tokens", 0)), SAFETY_RULE_VERSION, utc_now_iso(),
+                    safe_trace, int(total_latency), int(state.get("total_tokens", 0) or getattr(cfg.get("model_adapter"), "token_usage", 0)), SAFETY_RULE_VERSION, utc_now_iso(),
                 ),
             )
     except Exception:

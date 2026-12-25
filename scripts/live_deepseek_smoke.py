@@ -5,12 +5,12 @@
     export APP_MODE=live
     export LLM_BASE_URL="https://api.deepseek.com"
     export LLM_API_KEY="你的DeepSeek key"
-    export LLM_MODEL="deepseek-chat"
+    export LLM_MODEL="deepseek-flash"
   PowerShell:
     $env:APP_MODE="live"
     $env:LLM_BASE_URL="https://api.deepseek.com"
     $env:LLM_API_KEY="你的DeepSeek key"
-    $env:LLM_MODEL="deepseek-chat"
+    $env:LLM_MODEL="deepseek-flash"
 
 成本控制设计：
 1. 单次输出 max_tokens 硬上限（默认 700）。
@@ -111,7 +111,11 @@ def main() -> int:
 
     with get_conn(container.db_path) as conn:
         ticket_cnt = conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0]
+    us = adapter.get_usage_summary()
     lines.extend([
+        "## Token 与费用统计", "",
+        f"- 输入 Token：`{us['input_tokens']}`（其中缓存命中 `{us['cache_read_tokens']}`、未命中 `{us['cache_miss_tokens']}`）",
+        f"- 输出 Token：`{us['output_tokens']}`；总 Token：`{us['total_tokens']}`", "",
         "## 总体结论",
         "",
         f"- 本次冒烟累计真实 LLM 调用次数：`{adapter.call_count}`（硬熔断上限 `{adapter.call_budget}`）",

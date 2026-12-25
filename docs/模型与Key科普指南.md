@@ -102,3 +102,57 @@ API key 就是一串密码（通常以 `sk-` 开头），你每次调用云端�
 
 1. **LangChain 管「积木与接口」**：统一的聊天模型接口（`ChatOpenAI`）、工具装饰器（`@tool`）、消息类型（`HumanMessage`/`AIMessage`/`ToolMessage`）、结构化输出解析。换模型厂商时改的是这一层适配器，业务代码不用重写。
 2. **LangGraph 管「流程与状态」**：把 13 个处理步骤画成有向状态图，明确谁走到谁、条件分支怎么分、重试最多几次、在哪里停下来等人审批（`interrupt`）、人批完后从哪里接着跑（Checkpointer 持久化状态）。为什么售后场景非用图状态机不可：因为退款是资金相关流程，「审批通过才执行」必须靠代码图结构保证，不能靠提示词里写一句「请先让主管批准」去赌模型听话。
+
+---
+
+## 6. 补充：DeepSeek 当前型号、思考模式省 token 与「为什么网页看不到扣费」
+
+本章基于 2026-12-25 真实联调结果（`scripts/live_deepseek_smoke.py` 实际调用 6 次跑通）与 DeepSeek 官方文档核对补充。
+
+### 6.1 模型名更新：`deepseek-flash` 与旧别名 `deepseek-chat`
+
+1. DeepSeek 官方当前主推两个模型名：`deepseek-flash`（V4.1-Flash 系列，日常对话、Agent、RAG、工具调用的默认经济之选）与 `deepseek-v4-pro`（复杂推理，价格约为 Flash 的数倍）。
+2. 旧模型名 `deepseek-chat` 官方在 2026-04-24 更新日志中曾公告于 2026-07-24 停用（期间映射到 V4-Flash 非思考模式）。实测截至 2026-12-25 `deepseek-chat` 仍能调通（官方保留了兼容路由），但属于旧别名，**项目默认模型已更新为 `deepseek-flash`**，避免以后别名停用时突然报错。
+
+### 6.2 为什么一定要给 `deepseek-flash` 显式关闭思考模式？
+
+官方《思考模式》文档明确写着：DeepSeek 模型「思考模式默认打开，且 effort 默认为 high」。
+
+1. 思考模式开启时，模型会先输出一长串思维链（`reasoning_content`）再给最终答案。**这些思维链也是输出 token，要按输出单价计费**。简单抽取订单号、判断调哪个工具，不需要几千字思考。
+2. 思考模式下 `temperature` 参数会被忽略（设置了也不生效）。
+3. 官方规定：思考模式下请求如果携带 `tools`，后续多轮必须完整回传历史 `reasoning_content`，否则 API 直接返回 400 报错。
+4. 因此本项目在 `LangChainLiveAdapter` 里对 DeepSeek 默认传 `extra_body={"thinking": {"type": "disabled"}}`（如确需思考能力，可通过环境变量 `LLM_THINKING_MODE=enabled` 开启）。
+
+### 6.3 为什么你在开放平台网页上「没看到用量减少」？
+
+以你刚才跑的 6 次冒烟调用为例，有 4 个叠加原因：
+
+1. **扣的钱太少，四舍五入后看不见**：按官方价格（`deepseek-flash` 缓存命中输入每百万 tokens 0.04 到 0.02 元、未命中输入 2 到 1 元、输出 8 到 4 元；高峰时段价格是空闲时段 2 倍），6 次普通调用总费用通常只有 **0.003 到 0.03 元人民币**（约零点几分钱到几分钱）。网页余额一般只显示到小数点后 2 位（如 `10.00`），小数点后第 3 位以下的变动四舍五入后看起来就是 0。
+2. **优先扣的是「赠送余额」，不是「充值余额」**：官方扣费规则原文为「当充值余额与赠送余额同时存在时，优先扣减赠送余额」。如果账户里有赠送金，扣费先动 `granted_balance`。只盯「充值余额」那一栏看，它是不会变的。
+3. **平台账务有分钟级入账延迟，网页也有缓存**：开放平台的用量明细和费用账单不是毫秒级实时刷新，通常延迟几分钟。若页面一直未手动刷新，看到的也是旧快照。
+4. **DeepSeek 聊天 App 与开放平台 API 是两套独立系统**：在 `chat.deepseek.com` 或手机 App 里对话面向普通用户免费，不扣 API 余额；你在 `platform.deepseek.com` 的 API 调用也不会扣 App 的免费次数。此外 DeepSeek 自动开启**上下文缓存**：相同前缀的提示词再次发送时命中缓存，输入部分按很低的缓存命中价计费（仅为未命中价的约 1/50），实际花费比直觉估算更低。
+
+### 6.4 怎么用官方接口精确对账（能看到小数点后多位变化）
+
+DeepSeek 官方提供余额查询接口（比网页显示位数精确）：
+
+```text
+GET https://api.deepseek.com/user/balance
+Header: Authorization: Bearer <你的API Key>
+```
+
+返回 JSON 里三个关键字符串字段：`total_balance`（总可用余额）、`granted_balance`（未过期赠送余额）、`topped_up_balance`（充值余额）。
+
+本项目已做成一键对账脚本 `scripts/deepseek_usage_audit.py`（默认只发 2 次 `max_tokens=50` 的极短请求，总预估费用不到 0.1 分钱）：
+
+1. 运行前打印精确余额，运行后再查一次并用高精度 `Decimal` 做减法；若平台尚未入账，每 5 秒重查一次，最多等约 20 秒。
+2. 从每次模型响应同步返回的 `usage` 字段读取**精确 token 数**（含缓存命中 `cache_read_tokens`），按当前高峰/空闲单价自动折算费用，保存到 `reports/deepseek_usage_audit.md`。
+3. 安全保护：key 只从本机环境变量读取，绝不打印或写入报告；代码强制校验只向官方域名 `api.deepseek.com` 发送带 key 的请求，防止配错中转站泄露密钥。
+
+在 Windows 终端（你刚才设 key 的那个窗口，若还没关就不用重新设 key）里执行：
+
+```text
+$env:LLM_MODEL = "deepseek-flash"
+& "C:\Users\20130\.workbuddy\binaries\python\envs\aftercare\Scripts\python.exe" scripts\deepseek_usage_audit.py
+```
+

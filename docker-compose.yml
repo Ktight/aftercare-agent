@@ -14,7 +14,7 @@ services:
       # 接入真实 DeepSeek 时，在宿主机终端 export 后启动 compose（不要把 key 写进本文件）
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}
-      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
       AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-local-dev-secret-change-me}
     volumes:
       - aftercare_runtime:/app/data/runtime

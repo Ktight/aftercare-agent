@@ -1,6 +1,8 @@
 # 跨境电商售后工单辅助 Agent（Aftercare Agent）
 [![CI](https://github.com/Ktight/aftercare-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/Ktight/aftercare-agent/actions/workflows/ci.yml)
 
+> 真实运行界面截图直达（无需安装环境即可查看）：[审批挂起界面](reports/screenshots/02_approval_pending_alice.png) · [主管批准生成工单](reports/screenshots/04_approved_ticket_created.png) · [检索权限隔离对照](reports/screenshots/07_retrieval_debug_fin_can_see_L2.png) · [跨会话长期记忆回放](reports/screenshots/09_cross_session_memory_panel.png) ｜ 浏览器验收报告：[browser_ui_acceptance.md](reports/browser_ui_acceptance.md)
+
 
 > **快速启动与完成度对账（先看这里）**：
 > - **四大组件扩展指南（向量库 Chroma/pgvector、切 PostgreSQL 自动建库表、飞书/企微个人 OAuth、跨会话长期记忆）**：见 **`docs/PG向量库长期记忆与飞书企微接入指南.md`**。默认向量索引已为 **Chroma 向量数据库**（本地持久化免 Docker）。

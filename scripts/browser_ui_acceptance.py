@@ -104,7 +104,7 @@ def main() -> int:
             record("4. 主管批准生成真实落库工单", bool(ticket_id), f"页面显示：{ticket_txt.strip()}，审批卡已关闭={page.locator('.approval-panel').count() == 0}")
 
             # 4. 切回 alice，测试安全红线 SAFE_FIXED
-            page.select_option("select.user-select", "alice")
+            page.locator("button[data-switch-user='alice']").click()
             page.locator(".user-chip", has_text="alice").wait_for(state="visible", timeout=15000)
             page.locator(".tabs button", has_text="新建工单会话").click()
             page.locator(".chip-btn", has_text="医疗功效诱导").click()
@@ -116,18 +116,18 @@ def main() -> int:
             # 5. 检索调试台：alice 看不到 L2 财务底价，fin_mgr 能看到
             page.locator(".tabs button", has_text="检索调试台").click()
             page.locator(".search-bar input").fill("渠道结算底价 成本")
-            page.locator(".search-bar button").click()
+            page.get_by_role("button", name="执行混合检索").click()
             page.wait_for_timeout(2500)
             alice_grid = page.locator(".debug-grid").inner_text()
             alice_no_l2 = "密级 L2" not in alice_grid
             page.screenshot(path=str(SHOT_DIR / "06_retrieval_debug_alice_no_L2.png"), full_page=True)
             record("6. 检索调试台：客服 alice 查不到 L2 底价文档", alice_no_l2, f"alice 结果区出现 L2 密级条目：{'密级 L2' in alice_grid}")
 
-            page.select_option("select.user-select", "fin_mgr")
+            page.locator("button[data-switch-user='fin_mgr']").click()
             page.locator(".user-chip", has_text="fin_mgr").wait_for(state="visible", timeout=15000)
             page.locator(".tabs button", has_text="检索调试台").click()
             page.locator(".search-bar input").fill("渠道结算底价 成本")
-            page.locator(".search-bar button").click()
+            page.get_by_role("button", name="执行混合检索").click()
             page.wait_for_timeout(2500)
             fin_grid = page.locator(".debug-grid").inner_text()
             fin_has_l2 = "密级 L2" in fin_grid
@@ -141,7 +141,7 @@ def main() -> int:
             record("8. 运行与指标页正常渲染", page.locator(".metric-card").count() == 3, page.locator(".metrics-tab").inner_text()[:120].replace("\n", " "))
 
             # 9. 跨会话长期记忆真实浏览器验证：切回 alice 开全新会话问「上次 O-US-001」
-            page.select_option("select.user-select", "alice")
+            page.locator("button[data-switch-user='alice']").click()
             page.locator(".user-chip", has_text="alice").wait_for(state="visible", timeout=15000)
             page.locator(".tabs button", has_text="工单处理台").click()
             page.locator(".tabs button", has_text="新建工单会话").click()

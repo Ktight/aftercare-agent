@@ -15,6 +15,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     APP_MODE=mock \
+    APP_ENV=production \
     EMBEDDING_PROVIDER=local \
     LOCAL_EMBEDDING_BACKEND=onnx
 
@@ -23,6 +24,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -i https://mirrors.aliyun.com/pypi/simple/ -r requirements.txt
 
+COPY pyproject.toml ./
 COPY src ./src
 COPY data/corpus ./data/corpus
 COPY data/eval ./data/eval

@@ -99,6 +99,8 @@ def test_verify_catches_wrong_amount_and_fake_tag_and_stops_after_budget(graph_f
     assert fr["approval_status"] == "not_required"
     # 若证据评分 insufficient 会走代码模板；若 sufficient 则验证拦截生效
     assert ("系统对该答复的来源引用或金额校验未能通过" in fr["answer"]) or (fr["playbook_type"] == "SAFE_FIXED")
+    if "系统对该答复的来源引用或金额校验未能通过" in fr["answer"]:
+        assert fr["draft_text"] == ""
     assert not _has_interrupt(graph.get_state(cfg))
 
 

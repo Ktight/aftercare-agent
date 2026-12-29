@@ -3,7 +3,9 @@
 业务节点只调用 adapter 的统一方法，不直接感知底层是 Mock 还是真实 LLM。
 """
 from collections import deque
+from threading import Lock
 
+from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AIMessage
 
 from aftercare.schemas.messages import ORDER_ID_REGEX, GenerateOutput, ParsedRequest, RewriteOutput
@@ -281,7 +283,9 @@ class LangChainLiveAdapter:
         self._method = settings.llm_structured_method
         self.call_budget = int(settings.llm_call_budget)
         self.call_count = 0
+        self._budget_lock = Lock()
         self.token_usage = 0
+        self.last_response_model = None
         self.usage_stats = {
             "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
             "cache_read_tokens": 0, "cache_miss_tokens": 0,
@@ -293,6 +297,9 @@ class LangChainLiveAdapter:
             return
         um = getattr(msg, "usage_metadata", None) or {}
         rm = getattr(msg, "response_metadata", None) or {}
+        response_model = rm.get("model_name") or rm.get("model")
+        if response_model:
+            self.last_response_model = response_model
         tu = rm.get("token_usage") or {}
         inp = int(um.get("input_tokens") or tu.get("prompt_tokens") or 0)
         out = int(um.get("output_tokens") or tu.get("completion_tokens") or 0)
@@ -314,9 +321,10 @@ class LangChainLiveAdapter:
         return {"calls": self.call_count, **self.usage_stats}
 
     def _check_budget(self) -> None:
-        if self.call_count >= self.call_budget:
-            raise RuntimeError(f"LLM 调用次数已达设定预算上限（{self.call_budget} 次），已熔断停止外发请求以防超额扣费。如需继续请调大 LLM_CALL_BUDGET。")
-        self.call_count += 1
+        with self._budget_lock:
+            if self.call_count >= self.call_budget:
+                raise RuntimeError(f"LLM 调用次数已达设定预算上限（{self.call_budget} 次），已熔断停止外发请求以防超额扣费。如需继续请调大 LLM_CALL_BUDGET。")
+            self.call_count += 1
 
     def _structured(self, schema, messages):
         self._check_budget()
@@ -326,19 +334,22 @@ class LangChainLiveAdapter:
             raw = res.get("raw") if isinstance(res, dict) else None
             self._record_usage(raw)
             parsed = res.get("parsed") if isinstance(res, dict) else res
-            if parsed is not None:
-                return parsed
-            raise ValueError(f"结构化解析返回空值：{res.get('parsing_error') if isinstance(res, dict) else ''}")
-        except Exception:
-            # 网关兼容兜底：切 json_mode；若第一次已发请求再失败重试，须再扣一次预算
+            if parsed is None:
+                raise OutputParserException(f"结构化解析返回空值：{res.get('parsing_error') if isinstance(res, dict) else ''}")
+            return parsed
+        except OutputParserException as parse_error:
+            # 仅结构化解析兼容错误允许切换 json_mode；鉴权、网络、超时、预算错误直接抛出
             self._check_budget()
-            r = self._llm.with_structured_output(schema, method="json_mode", include_raw=True)
-            res = r.invoke(messages)
+            try:
+                r = self._llm.with_structured_output(schema, method="json_mode", include_raw=True)
+                res = r.invoke(messages)
+            except Exception as fallback_error:
+                raise ValueError("json_mode 兜底调用失败") from fallback_error
             raw = res.get("raw") if isinstance(res, dict) else None
             self._record_usage(raw)
             parsed = res.get("parsed") if isinstance(res, dict) else res
             if parsed is None:
-                raise ValueError(f"json_mode 兜底仍未解析出有效结构：{res.get('parsing_error') if isinstance(res, dict) else ''}")
+                raise ValueError(f"json_mode 兜底仍未解析出有效结构：{res.get('parsing_error') if isinstance(res, dict) else ''}") from parse_error
             return parsed
 
     def parse_request(self, state: dict, quick_tags: list[str]) -> ParsedRequest:

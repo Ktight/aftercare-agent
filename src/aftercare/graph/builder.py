@@ -114,12 +114,22 @@ def build_graph(
 
     keep_conn = None
     if checkpointer is None:
-        if checkpoint_db_path is None:
-            raise ValueError("必须提供 checkpointer 或 checkpoint_db_path")
-        checkpointer, keep_conn = build_checkpointer(checkpoint_db_path)
+        checkpointer, keep_conn = build_checkpointer(checkpoint_db_path, postgres_dsn=postgres_dsn)
 
-    compiled = builder.compile(checkpointer=checkpointer)
+    try:
+        compiled = builder.compile(checkpointer=checkpointer)
+    except Exception:
+        if keep_conn is not None:
+            keep_conn.close()
+        raise
     if keep_conn is not None:
-        # 保持底层 SQLite 连接引用，防止被 GC 回收
+        # 持有底层 SQLite/PG 连接，由 AppContainer.close() 统一释放
         compiled._aftercare_checkpoint_conn = keep_conn
     return compiled
+
+
+def close_graph(graph) -> None:
+    """释放 build_graph 自行创建的 Checkpointer 连接；外部注入的 Checkpointer 不接管。"""
+    conn = getattr(graph, "_aftercare_checkpoint_conn", None)
+    if conn is not None:
+        conn.close()

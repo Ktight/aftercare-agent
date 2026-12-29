@@ -1,9 +1,10 @@
 """FastAPI 路由（JWT 认证 + 权限隔离 + SSE 流式 + 审批中断恢复）。"""
 import html
 import json
+import logging
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from langchain_core.messages import HumanMessage
 from langgraph.types import Command
@@ -15,6 +16,7 @@ from aftercare.schemas.messages import ChatRequest, LoginRequest, ResumeRequest,
 from aftercare.schemas.security import AccessContext
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 NODE_STEP_LABELS = {
     "parse_request": "已完成身份要素与权限解析",
@@ -77,14 +79,24 @@ def _ensure_thread_record(thread_id: str, access: AccessContext, create_if_missi
                 (thread_id, access.user_id, access.user_id, access.tenant_id, utc_now_iso()),
             )
             return {"thread_id": thread_id, "owner_user_id": access.user_id, "initiator_user_id": access.user_id, "is_new": True}
+        if row["tenant_id"] != access.tenant_id:
+            raise HTTPException(status_code=404, detail="会话不存在")
         return row
 
 
-def _run_graph_sse(graph, stream_input, config: dict, thread_id: str):
+def _run_graph_sse(graph, stream_input, config: dict, thread_id: str, is_disconnected=None):
     """在同步生成器中驱动 LangGraph stream，推送 step / approval_required / final / error 事件。"""
     yield _sse("meta", {"thread_id": thread_id})
     try:
-        for update in graph.stream(stream_input, config=config, stream_mode="updates"):
+        updates = iter(graph.stream(stream_input, config=config, stream_mode="updates"))
+        while True:
+            if is_disconnected is not None and is_disconnected():
+                logger.info("event=client_disconnected thread_id=%s run_id=%s", thread_id, config.get("run_id"))
+                return
+            try:
+                update = next(updates)
+            except StopIteration:
+                break
             if not isinstance(update, dict):
                 continue
             for node_name in update.keys():
@@ -127,7 +139,18 @@ def _run_graph_sse(graph, stream_input, config: dict, thread_id: str):
                 final_resp["thread_id"] = thread_id
                 yield _sse("final", final_resp)
     except Exception as e:
+        logger.exception("event=sse_failed thread_id=%s run_id=%s", thread_id, config.get("run_id"))
         yield _sse("error", {"code": "INTERNAL", "message": f"处理异常已拦截：{type(e).__name__}。请稍后重试或联系管理员。"})
+
+
+def _run_resume_sse(container, graph, config: dict, thread_id: str, payload: dict, request):
+    """会话级互斥：第二个审批请求在拿到锁后重新检查，不能再恢复已消费的 interrupt。"""
+    with container.thread_lock(thread_id):
+        snapshot = graph.get_state(config)
+        if not _has_pending_interrupt(snapshot):
+            yield _sse("error", {"code": "APPROVAL_CONFLICT", "message": "该会话已被其他请求处理，请刷新审批状态"})
+            return
+        yield from _run_graph_sse(graph, Command(resume=payload), config, thread_id, request.state.is_client_disconnected)
 
 
 # ---------------- 认证接口 ----------------
@@ -157,6 +180,7 @@ def me(access: AccessContext = Depends(get_current_access)):
 @router.post("/api/chat")
 def chat(
     body: ChatRequest,
+    request: Request,
     access: AccessContext = Depends(get_current_access),
     container: AppContainer = Depends(get_container),
 ):
@@ -186,7 +210,7 @@ def chat(
         "messages": [HumanMessage(content=body.message)],
     }
     return StreamingResponse(
-        _run_graph_sse(container.graph, init_input, config, thread_id),
+        _run_graph_sse(container.graph, init_input, config, thread_id, request.state.is_client_disconnected),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -196,6 +220,7 @@ def chat(
 def resume(
     thread_id: str,
     body: ResumeRequest,
+    request: Request,
     access: AccessContext = Depends(get_current_access),
     container: AppContainer = Depends(get_container),
 ):
@@ -216,7 +241,7 @@ def resume(
     # 审批人 reviewer_id 强制写服务端 token 的 user_id
     resume_payload = {"decision": body.decision, "reviewer_id": access.user_id, "comment": body.comment}
     return StreamingResponse(
-        _run_graph_sse(container.graph, Command(resume=resume_payload), config, thread_id),
+        _run_resume_sse(container, container.graph, config, thread_id, resume_payload, request),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -290,10 +315,11 @@ def retrieval_debug(
 @router.get("/api/metrics/overview")
 def metrics_overview(access: AccessContext = Depends(get_current_access), container: AppContainer = Depends(get_container)):
     with get_conn(container.db_path) as conn:
-        total = conn.execute("SELECT COUNT(*) FROM tickets").fetchone()[0]
-        by_status = [row_to_dict(r) for r in conn.execute("SELECT status, COUNT(*) AS count FROM tickets GROUP BY status").fetchall()]
-        recent_logs = conn.execute("SELECT COUNT(*) FROM request_logs").fetchone()[0]
-        mock_fallbacks = conn.execute("SELECT COUNT(*) FROM request_logs WHERE degraded = 1").fetchone()[0]
+        # 保持现有角色可读，避免影响前端指标页；通过会话归属限定当前租户
+        total = conn.execute("SELECT COUNT(*) FROM tickets WHERE thread_id IN (SELECT thread_id FROM threads_meta WHERE tenant_id = ?)", (access.tenant_id,)).fetchone()[0]
+        by_status = [row_to_dict(r) for r in conn.execute("SELECT status, COUNT(*) AS count FROM tickets WHERE thread_id IN (SELECT thread_id FROM threads_meta WHERE tenant_id = ?) GROUP BY status", (access.tenant_id,)).fetchall()]
+        recent_logs = conn.execute("SELECT COUNT(*) FROM request_logs WHERE thread_id IN (SELECT thread_id FROM threads_meta WHERE tenant_id = ?)", (access.tenant_id,)).fetchone()[0]
+        mock_fallbacks = conn.execute("SELECT COUNT(*) FROM request_logs WHERE degraded = 1 AND thread_id IN (SELECT thread_id FROM threads_meta WHERE tenant_id = ?)", (access.tenant_id,)).fetchone()[0]
     return {
         "total_tickets": total,
         "tickets_by_status": by_status,
@@ -376,6 +402,7 @@ def sso_callback(
     except (ValueError, RuntimeError) as e:
         return _sso_result_html(False, f"第三方登录未完成：{e}", status_code=400)
     except Exception:
+        logger.exception("event=sso_callback_failed provider=%s", provider_l)
         return _sso_result_html(False, "第三方登录处理异常，请检查应用配置与网络", status_code=500)
 
     token = create_access_token(u, container.settings)

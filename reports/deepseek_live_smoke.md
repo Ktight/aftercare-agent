@@ -1,6 +1,8 @@
 # DeepSeek 真实模型联调冒烟报告
 
-- 模型：`deepseek-chat`，Base URL：`https://api.deepseek.com`
+> 证据说明：本报告为历史运行记录，旧脚本使用环境变量兜底标签，无法仅凭本行确认当时实际模型。当前默认模型已改为 `deepseek-flash`，脚本已修正为记录实际 Settings、首次挂起状态与响应模型名；未重新运行前，不把本报告视为当前默认模型的联调实证。
+
+- 历史报告标签：`deepseek-chat`，Base URL：`https://api.deepseek.com`
 - Embedding：本地免费 bge ONNX 模型（0 远程向量费用）
 - 进程调用熔断预算：`25` 次；单次 max_tokens：`700`
 

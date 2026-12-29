@@ -1,4 +1,5 @@
 """LangGraph 13 个节点实现（同步函数，依赖通过 config['configurable'] 注入）。"""
+import logging
 import re
 import time
 from typing import Any
@@ -16,6 +17,8 @@ from aftercare.security.redact import redact_for_log
 from aftercare.tools.order import fetch_order_data
 from aftercare.tools.refund import compute_refund
 from aftercare.tools.ticket import create_aftersale_ticket
+
+logger = logging.getLogger(__name__)
 
 
 def _cfg(config) -> dict:
@@ -214,6 +217,7 @@ def ensure_order_facts(state: dict, config) -> dict:
                 db_path=db_path,
             )
         except Exception:
+            logger.exception("event=memory_read_failed thread_id=%s user_id=%s", state.get("thread_id"), state.get("owner_user_id"))
             memories = []
 
     return {
@@ -587,7 +591,7 @@ def finalize(state: dict, config) -> dict:
         "thread_id": state.get("thread_id", ""),
         "status": status,
         "answer": answer,
-        "draft_text": d.get("answer", ""),
+        "draft_text": "" if verify_failed else d.get("answer", ""),
         "approved_text": approved_text,
         "citations": citations,
         "facts_summary": facts_summary,
@@ -620,6 +624,7 @@ def finalize(state: dict, config) -> dict:
                 max_items=int(cfg.get("long_term_memory_limit", 8)),
             )
         except Exception:
+            logger.exception("event=memory_write_failed thread_id=%s user_id=%s", state.get("thread_id"), state.get("owner_user_id"))
             saved_mem_count = 0
     final_resp["meta"]["long_term_memories_saved"] = saved_mem_count
 
@@ -639,12 +644,12 @@ def finalize(state: dict, config) -> dict:
                 (
                     state.get("thread_id", ""), state.get("owner_user_id", ""), cfg.get("run_id", ""),
                     safe_query, state.get("intent", ""), state.get("playbook_type", ""),
-                    1 if state.get("degraded") else 0, json.dumps(final_resp, ensure_ascii=False),
+                    1 if state.get("degraded") else 0, redact_for_log(json.dumps(final_resp, ensure_ascii=False)),
                     safe_trace, int(total_latency), int(state.get("total_tokens", 0) or getattr(cfg.get("model_adapter"), "token_usage", 0)), SAFETY_RULE_VERSION, utc_now_iso(),
                 ),
             )
     except Exception:
-        pass
+        logger.exception("event=request_log_write_failed thread_id=%s run_id=%s", state.get("thread_id"), cfg.get("run_id"))
 
     return {
         "final_response": final_resp,

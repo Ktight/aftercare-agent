@@ -9,6 +9,7 @@ services:
     environment:
       # 默认 mock 对话（0 API 费用）+ 免费本地 bge ONNX 向量 + Chroma 向量库
       APP_MODE: ${APP_MODE:-mock}
+      APP_ENV: ${APP_ENV:-production}
       EMBEDDING_PROVIDER: local
       LOCAL_EMBEDDING_BACKEND: onnx
       DB_BACKEND: ${DB_BACKEND:-sqlite}
@@ -17,7 +18,8 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_MODEL: ${LLM_MODEL:-deepseek-flash}
-      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:-local-dev-secret-change-me}
+      # 容器按非本地环境校验，必须由使用者提供独立密钥，禁止回退公开默认值
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?请在终端设置 AUTH_SECRET_KEY 为独立随机密钥}
     volumes:
       - aftercare_runtime:/app/data/runtime
       - aftercare_models:/app/data/models

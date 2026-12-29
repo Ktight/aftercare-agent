@@ -5,10 +5,11 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
 
+from aftercare.infra.db import get_conn
 from aftercare.infra.settings import Settings, get_settings
 from aftercare.schemas.security import AccessContext
 
@@ -61,23 +62,38 @@ def decode_access_token(token: str, settings: Settings | None = None) -> AccessC
         payload = jwt.decode(token, settings.auth_secret_key, algorithms=["HS256"])
     except jwt.PyJWTError:
         raise HTTPException(status_code=401, detail="登录凭证无效或已过期，请重新登录")
-    return AccessContext(
-        user_id=str(payload["sub"]),
-        username=str(payload.get("username", payload["sub"])),
-        role=str(payload["role"]),
-        dept=str(payload["dept"]),
-        clearance=int(payload["clearance"]),
-        tenant_id=str(payload.get("tenant_id", "local")),
-    )
+    try:
+        return AccessContext(
+            user_id=str(payload["sub"]),
+            username=str(payload.get("username", payload["sub"])),
+            role=str(payload["role"]),
+            dept=str(payload["dept"]),
+            clearance=int(payload["clearance"]),
+            tenant_id=str(payload.get("tenant_id", "local")),
+        )
+    except (KeyError, TypeError, ValueError) as e:
+        raise HTTPException(status_code=401, detail="登录凭证无效或已过期，请重新登录") from e
 
 
 def get_current_access(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> AccessContext:
-    """FastAPI 依赖：所有受保护业务接口必须通过它拿身份，禁止从请求体读角色。"""
+    """FastAPI 依赖：验证 JWT 后刷新数据库身份，禁用用户与角色变更立即生效。"""
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="缺少登录凭证，请先登录")
-    return decode_access_token(credentials.credentials)
+    access = decode_access_token(credentials.credentials)
+    container = getattr(request.app.state, "container", None)
+    if container is None:
+        return access
+    with get_conn(container.db_path) as conn:
+        row = conn.execute("SELECT user_id, username, role, dept, clearance FROM users WHERE user_id = ?", (access.user_id,)).fetchone()
+    if row is None:
+        raise HTTPException(status_code=401, detail="账号已禁用或不存在，请重新登录")
+    return AccessContext(
+        user_id=row["user_id"], username=row["username"], role=row["role"],
+        dept=row["dept"], clearance=int(row["clearance"]), tenant_id=access.tenant_id,
+    )
 
 
 def get_token_user_from_row(row) -> TokenUser:

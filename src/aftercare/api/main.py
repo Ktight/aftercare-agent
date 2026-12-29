@@ -13,10 +13,37 @@ from aftercare.infra.settings import PROJECT_ROOT
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.container = AppContainer()
-    yield
+    try:
+        yield
+    finally:
+        app.state.container.close()
+
+
+class ClientDisconnectMiddleware:
+    """记录 ASGI 断连消息，供同步 SSE 生成器在节点之间检查，无需跨事件循环调用异步方法。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        disconnected = False
+
+        async def tracked_receive():
+            nonlocal disconnected
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                disconnected = True
+            return message
+
+        scope.setdefault("state", {})["is_client_disconnected"] = lambda: disconnected
+        await self.app(scope, tracked_receive, send)
 
 
 app = FastAPI(title="Aftercare Agent API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(ClientDisconnectMiddleware)
 
 # 精确 CORS 白名单（不混配 * 与 credentials）
 app.add_middleware(

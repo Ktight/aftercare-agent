@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     )
 
     app_mode: str = Field(default="mock", validation_alias="APP_MODE")
+    app_env: str = Field(default="local", validation_alias="APP_ENV")
 
     # Relational DB: "sqlite" (default local zero-config) or "postgres"
     db_backend: str = Field(default="sqlite", validation_alias="DB_BACKEND")
@@ -98,6 +99,13 @@ class Settings(BaseSettings):
 
     def allowed_llm_whitelist(self) -> list[str]:
         return [x.strip().rstrip("/") for x in self.allowed_llm_base_urls.split(",") if x.strip()]
+
+    def validate_auth_security(self) -> None:
+        """本地演示保留默认密钥；live 或非本地环境必须显式替换后才能启动。"""
+        if self.auth_secret_key == "local-dev-secret-change-me" and (
+            self.app_mode.lower() == "live" or self.app_env.lower() not in {"local", "dev", "development", "test"}
+        ):
+            raise RuntimeError("AUTH_SECRET_KEY 仍为公开默认值，拒绝在 live 或非本地环境启动，请设置独立密钥")
 
 
 @lru_cache

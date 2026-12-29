@@ -27,6 +27,13 @@ jobs:
           AUTH_SECRET_KEY: ci-test-secret-key-not-for-prod
         run: pytest --cov=src/aftercare --cov-report=term-missing
 
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend image (no API key required)
+        run: docker build -t aftercare-agent:ci .
+
   frontend-build:
     runs-on: ubuntu-latest
     steps:

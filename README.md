@@ -21,13 +21,13 @@
 | --- | --- | --- |
 | 向量数据库与混合检索 | 默认使用 ChromaDB 向量库，已实测 | Chroma 本地持久化（`VECTOR_STORE_BACKEND=chroma`）+ BM25 + RRF 融合；可选切换 pgvector；Chroma 消融报告 `reports/retrieval_eval.md` |
 | 免费本地向量模型 | 已实测，0 API 费用 | `bge-small-zh-v1.5` ONNX int8（512 维，权重约 24MB），CPU 单条约 12ms，自动重算组合哈希 |
-| PostgreSQL / pgvector 切换 | 代码已实现，含自动建库建表 | `DB_BACKEND=postgres` 自动建库、建扩展、10 张表与 Checkpointer 表；`docker-compose.postgres.yml` 一键编排（离线单测通过，本机未装 PG 服务端实跑） |
+| PostgreSQL / pgvector 切换 | 装配缺陷已修，离线测试通过，待实服联调 | `DB_BACKEND=postgres` 已接通 `PostgresSaver` 与连接释放；自动建库、建扩展、10 张表与 Checkpointer 表；`docker-compose.postgres.yml` 提供编排，但本机尚未做真实 PG 容器联调 |
 | 订单/商品只读工具与规则引擎 | 已完成并实测 | 模型只能调用 `query_order`、`query_product_sku` 两个只读工具；写工单工具不暴露给模型；`Decimal` 精确算钱 |
 | LangGraph 13 节点状态机 | 已完成并实测 | `interrupt` 审批挂起、`Command(resume=...)` 恢复、Checkpointer 进程重启不丢审批状态 |
 | 跨会话长期记忆 | 已实现并在浏览器实测 | 白名单记录历史订单审批结论快照与表达偏好；审批结论优先于纯查询不被覆盖；历史金额不覆盖实时核算；前端可查看/删除 |
 | 权限、内容安全与 SSO | 已完成核心并离线测试 | JWT 鉴权、ACL 权限预过滤、PII 脱敏、密钥隔离、内容红线代码模板；飞书（v3 OAuth + PKCE）与企微 OAuth 代码就绪（待真实应用凭证联调） |
-| 对话大模型接入（DeepSeek） | 真实模型已跑通低预算联调 | 实际调用 6 次生成真实答复与工单 `TK-C056DF99C0`，报告见 `reports/deepseek_live_smoke.md`；默认模型 `deepseek-flash` 非思考模式省 token，带调用次数熔断与 token 上限 |
-| 自动化测试与静态检查 | 本地与 GitHub Actions CI 均全绿 | `ruff check` 零告警；离线测试 56 通过（3 项 ONNX 可选跳过），开启 ONNX 与 Chroma 真库后 59 全过；真实 Chrome 浏览器 10/10 步通过、0 控制台报错 |
+| 对话大模型接入（DeepSeek） | 历史低预算联调通过，当前默认模型待复验 | 历史报告记录 6 次调用与工单 `TK-C056DF99C0`，但旧报告模型标签存在兜底口径问题，不能证明当前默认 `deepseek-flash` 已实跑；脚本已改为记录实际 Settings 与响应模型名 |
+| 自动化测试与静态检查 | 本地回归通过，CI 结果见 Actions | `ruff check` 零告警；离线测试 70 通过（3 项 ONNX 可选跳过），开启 ONNX 与 Chroma 真库后 73 全过；CI 已增加 Docker 镜像构建 job |
 
 ---
 
@@ -136,6 +136,7 @@ $env:LLM_BASE_URL = "https://api.deepseek.com"
 $env:LLM_API_KEY  = "你的DeepSeek密钥"
 $env:LLM_MODEL    = "deepseek-flash"     # 默认关闭思考模式，避免额外思考链 token 费用
 $env:APP_MODE     = "live"
+$env:AUTH_SECRET_KEY = "请替换为独立随机密钥"  # live 模式拒绝公开默认 JWT 密钥
 $env:LLM_CALL_BUDGET = "60"              # 进程累计调用次数硬上限，达到即熔断
 
 # 跑低预算 3 场景联调冒烟（脚本内预算压到 25 次）
@@ -153,7 +154,7 @@ python scripts\deepseek_usage_audit.py
 
 ### 4.3 用量保护
 
-1. `LLM_MAX_TOKENS`（默认 `700`）：单次模型输出 token 上限。
+1. `LLM_MAX_TOKENS`：应用默认 `800`，低预算冒烟脚本默认覆盖为 `700`，均为单次模型输出 token 上限。
 2. `LLM_CALL_BUDGET`（默认 `60`，联调脚本压到 `25`）：进程累计模型调用次数硬熔断。
 3. 向量检索默认使用本地免费 ONNX 模型，向量环节 **0 API 花费**；向量缓存与对话上下文缓存自动生效。
 4. 模型出域受 `ALLOWED_LLM_BASE_URLS` 白名单约束；key 只在终端环境变量读取，不写入任何日志或报告。
@@ -217,7 +218,7 @@ flowchart TD
 ### 6.2 自动化测试、浏览器验收与 CI
 
 1. `ruff check src tests scripts` 零告警。
-2. 离线测试套件（`EMBEDDING_PROVIDER=mock_hash`）：56 通过 + 3 跳过，覆盖率约 76%（安全规则与 Schema 模块 100%）；开启 `RUN_ONNX_TESTS=1` 后共 59 项全过。原始报告：`reports/test_and_coverage_report.txt`。
+2. 离线测试套件（`EMBEDDING_PROVIDER=mock_hash`）：69 通过 + 3 跳过；开启 `RUN_ONNX_TESTS=1` 后 72 项全过。历史覆盖率报告：`reports/test_and_coverage_report.txt`。
 3. 真实 Chrome 浏览器验收脚本 `scripts/browser_ui_acceptance.py` 自动执行登录、退款审批、切主管、红线、检索隔离、跨会话记忆回放共 10 步，全部通过且 0 控制台报错。
 4. GitHub Actions CI 在每次 push 时自动运行 `backend-test`（ruff + 无 key pytest）与 `frontend-build`（npm 构建），全部通过。
 
@@ -226,6 +227,6 @@ flowchart TD
 ## 7. 非目标与当前边界（面试口径）
 
 1. **不直接调用真实电商平台资金退款接口**：系统只生成「待后台执行（`PENDING_EXECUTION`）」的内部售后工单记录，资金划拨交由确定性下游系统处理，保障资金安全。
-2. **PostgreSQL / pgvector 实服验证边界**：代码与自动建库建表已实现并通过离线 SQL/DDL 单测；本地默认使用零配置的 SQLite + Chroma，PG 实服验证需在有 Docker 或 PostgreSQL 环境的机器上执行 `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d`。
+2. **PostgreSQL / pgvector 实服验证边界**：图装配、事务保存点与自动建库建表已实现并通过离线单测；本地默认使用零配置的 SQLite + Chroma。PG 实服验证需在有 Docker 或 PostgreSQL 环境的机器上执行 `docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d`，并先在终端设置独立的 `AUTH_SECRET_KEY`。CI 已增加镜像构建，但不等于本机已完成 PG 实服联调。
 3. **第三方 SSO 真实账号联调边界**：飞书与企微 OAuth 代码与离线安全测试已完成；飞书个人可免费建组织后配置应用凭证本地扫码（支持 `localhost` 回调），企微需本企业成员与可信域名验证。
 4. **不依赖 WorkBuddy 自带模型**：向量模型用公开开源 `bge-small-zh-v1.5` ONNX 版本地运行，对话模型通过 OpenAI 兼容接口解耦接入。

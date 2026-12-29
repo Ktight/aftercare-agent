@@ -60,7 +60,7 @@ $env:VECTOR_STORE_BACKEND = "chroma"   # 或 pgvector（需同时把 DB_BACKEND 
 
 前提是你电脑装了 Docker Desktop（当前这台电脑没装 Docker，所以本机还没实跑过 PG 服务）。我已经写好了叠加配置文件 `docker-compose.postgres.yml`（内置官方 `pgvector/pgvector:pg16` 镜像，自带 `vector` 扩展，自带健康检查，**等 PG 健康检查通过后应用容器才启动**，避免应用连不上空库）。
 
-在装有 Docker 的电脑上，项目根目录执行一条命令：
+在装有 Docker 的电脑上，先在终端设置独立随机 `AUTH_SECRET_KEY`（容器按生产环境校验，禁止使用公开默认值），再执行：
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.postgres.yml up --build -d
@@ -101,7 +101,8 @@ python -m uvicorn aftercare.api.main:app --host 127.0.0.1 --port 8002
 ### 2.4 诚实状态说明：PG 目前验证到哪一步
 
 - **已完成并通过离线测试**（`tests/unit/test_postgres_layer_offline.py`）：PG 版建表 DDL（无 SQLite 自增语法、10 张表齐全）、PG 版 ACL `jsonb` 权限 SQL、psycopg 包装器 `?` 转 `%s` 与行取值兼容（`row[0]` 和 `row['列名']` 都支持）、危险库名注入拦截、`pgvector` SQL 权限预过滤全部位于 `ORDER BY/LIMIT` 之前。PG 模式下 `PostgresSaver` 的构造参数也按官方库源码核对过（`autocommit=True, row_factory=dict_row`）。
-- **尚未在本机连真实 PG 服务端跑过**：因为这台电脑目前既没装 Docker 也没装 PostgreSQL 服务端（命令行均无）。你装好任意一个后执行上面 2.2 或 2.3 节命令，如果遇到连接或权限报错，把终端报错发给我，我帮你排通。简历里在未实跑前请写「设计了 PostgreSQL + pgvector 存储适配与自动建表脚本」，等你实跑通过后再写成「已完成 PG 联调验证」。
+- **图装配缺陷已修**：`build_graph` 已把 `postgres_dsn` 传给 `build_checkpointer`，PG/SQLite 底层连接由容器关闭时释放；扩展创建失败时先回滚到保存点，自动建库与建表分别加会话级、事务级并发锁。新增离线回归测试覆盖这些分支。
+- **尚未在真实 PG 服务端跑通**：本机有 PostgreSQL 18 服务，但归属与密码未授权，且未安装 pgvector；Docker CLI 也不可用。不要直接操作未知用途的 5432 实例，应使用专用测试库或独立容器。实服通过前只写「PostgreSQL/pgvector 适配与自动建表已实现，离线测试通过」。
 
 ---
 

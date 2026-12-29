@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from aftercare.api.deps import AppContainer
 from aftercare.api.main import app
-from aftercare.infra.db import get_conn
+from aftercare.infra.db import get_conn, utc_now_iso
 from aftercare.infra.settings import settings_without_env_cache
 
 
@@ -158,3 +158,45 @@ def test_health_and_static_frontend_serving(db_path, tmp_path):
         assert "html" in root.headers.get("content-type", "")
     else:
         assert root.status_code == 404
+
+
+def test_role_change_and_user_delete_take_effect_on_existing_token(db_path, tmp_path):
+    client, _ = _make_client(db_path, tmp_path / "cp_auth_refresh.db", tmp_path)
+    boss = _login(client, "boss", "boss123")
+    with get_conn(db_path) as conn:
+        conn.execute("UPDATE users SET role = 'agent_staff' WHERE user_id = 'u-boss'")
+    assert client.get("/api/auth/me", headers=boss).json()["role"] == "agent_staff"
+    with get_conn(db_path) as conn:
+        conn.execute("DELETE FROM users WHERE user_id = 'u-boss'")
+    assert client.get("/api/auth/me", headers=boss).status_code == 401
+
+
+def test_reviewer_tenant_check_and_metrics_tenant_filter(db_path, tmp_path):
+    client, _ = _make_client(db_path, tmp_path / "cp_tenant.db", tmp_path)
+    boss = _login(client, "boss", "boss123")
+    before = client.get("/api/metrics/overview", headers=boss).json()
+    now = utc_now_iso()
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "INSERT INTO threads_meta (thread_id, owner_user_id, initiator_user_id, tenant_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("th-other-tenant", "u-bob", "u-bob", "other", now),
+        )
+        conn.execute(
+            """
+            INSERT INTO tickets (ticket_id, idempotency_key, thread_id, initiator_user_id, order_id, site,
+                action_type, amount, currency, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            ("TK-OTHER", "other-key", "th-other-tenant", "u-bob", "O-US-001", "US", "CREATE_REFUND_TICKET", "1.00", "USD", "PENDING_EXECUTION", now),
+        )
+        conn.execute(
+            """
+            INSERT INTO request_logs (thread_id, user_id, run_id, user_query, final_json, trace_json, latency_ms, total_tokens, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            ("th-other-tenant", "u-bob", "run-other", "private", "{}", "[]", 0, 0, now),
+        )
+    assert client.get("/api/threads/th-other-tenant", headers=boss).status_code == 404
+    after = client.get("/api/metrics/overview", headers=boss).json()
+    assert after["total_tickets"] == before["total_tickets"]
+    assert after["total_runs"] == before["total_runs"]

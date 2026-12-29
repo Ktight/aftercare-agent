@@ -7,7 +7,7 @@
 import json
 import re
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
@@ -272,29 +272,46 @@ def _ensure_postgres_database_exists(dsn: str) -> None:
 
     for maint_db in ("postgres", "template1"):
         maint_url = f"postgresql://{user}" + (f":{password}" if password is not None else "") + f"@{host}:{port}/{maint_db}"
+        mconn = None
         try:
-            with psycopg.connect(maint_url, autocommit=True, connect_timeout=8) as mconn:
-                row = mconn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dbname,)).fetchone()
-                if row is None:
-                    mconn.execute(f'CREATE DATABASE "{dbname}" ENCODING \'UTF8\'')
-                    print(f"[postgres] 已自动创建数据库: {dbname}", flush=True)
-                return
+            mconn = psycopg.connect(maint_url, autocommit=True, connect_timeout=8)
+            # 会话级咨询锁串行化同一实例的自动建库，避免两个应用实例同时 CREATE DATABASE
+            mconn.execute("SELECT pg_advisory_lock(?)", (1888279776,))
+            row = mconn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dbname,)).fetchone()
+            if row is None:
+                mconn.execute(f'CREATE DATABASE "{dbname}" ENCODING \'UTF8\'')
+                print(f"[postgres] 已自动创建数据库: {dbname}", flush=True)
+            mconn.execute("SELECT pg_advisory_unlock(?)", (1888279776,))
+            mconn.close()
+            return
         except Exception as e:
             print(f"[postgres] 连接维护库 {maint_db} 创建数据库尝试失败：{type(e).__name__}: {e}", flush=True)
+        finally:
+            if mconn is not None and not mconn.closed:
+                try:
+                    mconn.execute("SELECT pg_advisory_unlock(?)", (1888279776,))
+                finally:
+                    mconn.close()
     raise RuntimeError("无法连接 PostgreSQL 实例创建目标数据库，请确认数据库服务已启动且账号有 CREATEDB 权限")
 
 
 def init_tables(db_path: str | Path | None = None, settings: Settings | None = None) -> None:
     if is_postgres_target(db_path):
+        settings = settings or get_settings()
         dsn = get_postgres_dsn(db_path, settings=settings)
         _ensure_postgres_database_exists(dsn)
         with get_conn(dsn, settings=settings) as conn:
+            # 同一数据库的建表与迁移串行执行；锁随连接事务结束自动释放
+            conn.execute("SELECT pg_advisory_xact_lock(?)", (1888279777,))
+            conn.execute("SAVEPOINT before_vector_extension")
             try:
                 conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             except Exception as e:
-                print(f"[postgres] pgvector 扩展创建跳过（若 VECTOR_STORE_BACKEND=pgvector 则必须安装 pgvector）：{e}", flush=True)
                 if settings and settings.vector_store_backend == "pgvector":
                     raise
+                # 扩展缺失允许降级为 Chroma，但必须先离开 PG 的中止事务
+                conn.execute("ROLLBACK TO SAVEPOINT before_vector_extension")
+                print(f"[postgres] pgvector 扩展创建跳过（若 VECTOR_STORE_BACKEND=pgvector 则必须安装 pgvector）：{e}", flush=True)
             for stmt in _to_pg_ddl_list():
                 conn.execute(stmt)
             for m in PG_EXTRA_MIGRATIONS:
@@ -302,7 +319,8 @@ def init_tables(db_path: str | Path | None = None, settings: Settings | None = N
         return
 
     path = db_file_path(settings=settings, override=db_path)
-    with sqlite3.connect(str(path)) as conn:
+    # sqlite3.Connection 的上下文管理器只提交/回滚，不关闭连接
+    with closing(sqlite3.connect(str(path))) as conn:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
         conn.executescript(DDL)

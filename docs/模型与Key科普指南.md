@@ -14,7 +14,7 @@
 
 | 模型类型 | 本项目的选型 | 输入是什么 | 输出是什么 | 在柜台里的角色 | 要不要花钱 |
 | --- | --- | --- | --- | --- | --- |
-| 对话大模型（Chat LLM） | DeepSeek `deepseek-chat`（演示阶段默认用规则模拟） | 一段文字对话、参考资料、可用工具说明 | 一段文字回答，或者「我要调用某个工具」的决定 | 柜台前的接待员：听懂顾客诉求、决定查什么资料、把事实说成人话 | 按 token 计费（DeepSeek 很便宜，百万 token 几元人民币量级，具体以官网实时价格为准） |
+| 对话大模型（Chat LLM） | DeepSeek `deepseek-flash`（演示阶段默认用规则模拟） | 一段文字对话、参考资料、可用工具说明 | 一段文字回答，或者「我要调用某个工具」的决定 | 柜台前的接待员：听懂顾客诉求、决定查什么资料、把事实说成人话 | 按 token 计费（DeepSeek 很便宜，百万 token 几元人民币量级，具体以官网实时价格为准） |
 | 向量模型（Embedding） | `bge-small-zh-v1.5`（ONNX int8 本地运行） | 一句话或一段文本 | 一串固定长度的数字（本项目 512 个浮点数），叫做「向量」 | 图书管理员：把每句话变成书架上的坐标，意思相近的话坐标就挨得近 | 本地开源模型，**完全免费，不要 key** |
 | 重排模型（Reranker，可选） | 默认 `noop` 不重排；可选 `bge-reranker-base` | 「问题 + 一篇候选段落」配对 | 一个相关性分数 | 复核员：粗筛出 20 篇候选后，逐对精排挑出最贴切的 5 篇 | 本地开源模型，免费但增加 CPU 耗时 |
 
@@ -72,7 +72,7 @@ API key 就是一串密码（通常以 `sk-` 开头），你每次调用云端�
 
 | 用途 | 平台 | 申请入口 | 本项目对应配置项 | 本项目用不用 |
 | --- | --- | --- | --- | --- |
-| 对话模型 key（推荐先用这个） | DeepSeek 开放平台 | `https://platform.deepseek.com` 里的 API keys 页 | `LLM_API_KEY`（配合 `LLM_BASE_URL=https://api.deepseek.com`，`LLM_MODEL=deepseek-chat`） | 真实模型模式 `APP_MODE=live` 用它 |
+| 对话模型 key（推荐先用这个） | DeepSeek 开放平台 | `https://platform.deepseek.com` 里的 API keys 页 | `LLM_API_KEY`（配合 `LLM_BASE_URL=https://api.deepseek.com`，`LLM_MODEL=deepseek-flash`） | 真实模型模式 `APP_MODE=live` 用它 |
 | 备选对话/向量 key（可选） | 阿里云百炼 | `https://bailian.console.aliyun.com` | 对话：`LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1`；向量：`EMBEDDING_PROVIDER=remote_api` + `EMBEDDING_MODEL=text-embedding-v3` + `EMBEDDING_API_KEY` | 备选，本项目默认不需要 |
 | WorkBuddy 自身的模型 | WorkBuddy 客户端 | 没有对外暴露给本地 Python 代码直接调用的 key | 无 | 不用 |
 
@@ -91,10 +91,10 @@ API key 就是一串密码（通常以 `sk-` 开头），你每次调用云端�
 在 `src/aftercare/graph/model_adapter.py` 的 `LangChainLiveAdapter` 里，你看到这些参数：
 
 1. `temperature=0.2`：控制回答的随机程度，范围一般 0 到 1 或 0 到 2。调低（如 0.1 到 0.2）让模型更守规矩、更少发散，适合售后政策场景；调高容易写出花样但更容易编。
-2. `max_tokens`（项目配置 `LLM_MAX_TOKENS`）：模型一次最多输出多少 token。粗略理解，中文 1 个 token 大约是 1 个到 1.5 个汉字（不同分词器不同）。设成 `700` 意味着单次答复最长也不会写出一篇长论文，既防啰嗦又省钱。
+2. `max_tokens`（项目配置 `LLM_MAX_TOKENS`）：模型一次最多输出多少 token。粗略理解，中文 1 个 token 大约是 1 个到 1.5 个汉字（不同分词器不同）。应用默认 `800`，低预算冒烟脚本默认覆盖为 `700`，既防啰嗦也省钱。
 3. `timeout` 和 `max_retries`：单次请求最长等 60 秒，失败最多重试 2 次。防止网络抖动导致整个状态机卡死。
 4. Function Calling（工具调用）：把 `query_order`、`query_product_sku` 的参数 JSON Schema 告诉模型，模型不直接查数据库，而是回答「我想调用 `query_order`，参数是 `{"order_id": "O-US-001"}`」，由我们的 LangGraph 去执行函数再把结果喂回模型。这就是为什么写工具绝不能放进 `MODEL_TOOLS`：一旦放进模型可见列表，模型就有机会发起调用请求。
-5. `with_structured_output`：让模型输出必须符合 `GenerateOutput` 这个 Pydantic 模型的 JSON 结构（比如必须包含 `answer`、`source_tags`、`action_type` 字段），避免模型返回一大段自由文本导致程序解析崩溃。本项目对不兼容 `function_calling` 结构化输出的网关还做了 `json_mode` 兜底。
+5. `with_structured_output`：让模型输出必须符合 `GenerateOutput` 这个 Pydantic 模型的 JSON 结构（比如必须包含 `answer`、`source_tags`、`action_type` 字段），避免模型返回一大段自由文本导致程序解析崩溃。只有明确的结构化解析异常才切换 `json_mode` 兜底；鉴权、网络、超时和预算异常直接抛出，不盲目再发一次付费请求。
 
 ---
 

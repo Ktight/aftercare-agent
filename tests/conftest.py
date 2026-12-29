@@ -15,7 +15,8 @@ os.environ["CHECKPOINT_DB_PATH"] = str(Path(_TEST_TMP) / "default_cp.db")
 
 import pytest
 
-from aftercare.graph.builder import build_graph
+from aftercare.api.deps import AppContainer
+from aftercare.graph.builder import build_graph, close_graph
 from aftercare.graph.model_adapter import RuleMockAdapter
 from aftercare.infra.db import init_tables
 from aftercare.infra.seed import seed_runtime_data
@@ -27,6 +28,22 @@ from aftercare.retrieval.store import VectorStore
 from aftercare.schemas.security import AccessContext
 
 CORPUS_DIR = PROJECT_ROOT / "data" / "corpus"
+
+
+@pytest.fixture(autouse=True)
+def close_runtime_resources(monkeypatch):
+    """测试结束时释放容器与图连接，避免 SQLite ResourceWarning 被 GC 延迟暴露。"""
+    containers = []
+    original_init = AppContainer.__init__
+
+    def tracked_init(self, *args, **kwargs):
+        original_init(self, *args, **kwargs)
+        containers.append(self)
+
+    monkeypatch.setattr(AppContainer, "__init__", tracked_init)
+    yield
+    for container in containers:
+        container.close()
 
 
 @pytest.fixture()
@@ -84,7 +101,9 @@ def graph_factory(db_path, tmp_path):
 
         return graph, _run_and_config
 
-    return _build
+    yield _build
+    for graph in built:
+        close_graph(graph)
 
 
 @pytest.fixture()

@@ -1,7 +1,9 @@
 """运行时依赖容器（组装模型适配器、检索服务与编译图）。"""
+from threading import Lock
+
 from fastapi import Request
 
-from aftercare.graph.builder import build_graph
+from aftercare.graph.builder import build_graph, close_graph
 from aftercare.graph.model_adapter import LangChainLiveAdapter, RuleMockAdapter
 from aftercare.infra.db import init_tables
 from aftercare.infra.seed import seed_runtime_data
@@ -16,6 +18,9 @@ from aftercare.retrieval.store import VectorStore
 class AppContainer:
     def __init__(self, settings: Settings | None = None, db_path: str | None = None, checkpoint_path: str | None = None):
         self.settings = settings or get_settings()
+        self.settings.validate_auth_security()
+        self._thread_locks: dict[str, Lock] = {}
+        self._thread_locks_guard = Lock()
         self.is_pg = self.settings.db_backend.lower() == "postgres" or str(db_path or "").startswith(("postgres://", "postgresql://"))
         if self.is_pg:
             self.db_path = str(db_path or self.settings.database_url)
@@ -52,6 +57,20 @@ class AppContainer:
             checkpoint_db_path=None if self.is_pg else self.checkpoint_path,
             postgres_dsn=self.settings.database_url if self.is_pg else None,
         )
+
+    def thread_lock(self, thread_id: str) -> Lock:
+        """同一会话的审批流串行执行，避免并发恢复同一个 Checkpointer 线程。"""
+        with self._thread_locks_guard:
+            return self._thread_locks.setdefault(thread_id, Lock())
+
+    def close(self) -> None:
+        close_graph(self.graph)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.close()
 
     def runnable_config(self, thread_id: str, run_id: str) -> dict:
         return {

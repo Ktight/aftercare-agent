@@ -105,7 +105,9 @@ uvicorn aftercare.api.main:app --host 127.0.0.1 --port 8000
 
 ```bash
 cd aftercare-agent
-# 默认 mock 对话 + 免费本地向量模型，零 key 直接构建运行
+# 默认 mock 对话 + 免费本地向量模型，不需要 LLM key
+# 但容器按生产环境运行，必须先在终端设置独立随机 JWT 密钥
+# PowerShell: $env:AUTH_SECRET_KEY="请替换为独立随机密钥"
 docker compose up --build -d
 
 # 验证
@@ -116,7 +118,7 @@ curl http://localhost:8000/api/health
 
 1. 镜像为多阶段构建：第一阶段用 Node 构建 `web/dist`，第二阶段用 Python 3.13-slim 安装后端依赖、预下载本地 ONNX 模型权重，容器运行时不依赖外网下载模型。
 2. 数据（SQLite 业务库、审批断点库）通过 Docker 卷 `aftercare_runtime` 持久化，重启容器不丢审批状态。
-3. 若要用真实 DeepSeek 启动容器，在宿主机终端先 `export LLM_API_KEY="..."`（PowerShell 为 `$env:LLM_API_KEY="..."`）并设 `APP_MODE=live`，再执行 `docker compose up -d`，key 通过环境变量传入容器，不打包进镜像。
+3. 若要用真实 DeepSeek 启动容器，在宿主机终端先设置独立的 `AUTH_SECRET_KEY` 与 `LLM_API_KEY`（PowerShell 使用 `$env:AUTH_SECRET_KEY="..."`、`$env:LLM_API_KEY="..."`），再设 `APP_MODE=live` 并执行 `docker compose up -d`。密钥通过环境变量传入容器，不打包进镜像；live 模式拒绝公开默认 JWT 密钥。
 
 ---
 

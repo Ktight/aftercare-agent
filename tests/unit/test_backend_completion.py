@@ -68,6 +68,34 @@ def test_close_postgres_pools_is_idempotent():
     pool.close.assert_called_once()
 
 
+def test_ensure_postgres_database_uses_psycopg_placeholders():
+    psycopg = pytest.importorskip("psycopg")
+
+    class FakeMaintConn:
+        closed = False
+
+        def __init__(self):
+            self.sqls = []
+
+        def execute(self, sql, params=None):
+            if params and "?" in sql:
+                raise psycopg.ProgrammingError("the query has 0 placeholders but params were passed")
+            self.sqls.append(sql)
+            cur = Mock()
+            cur.fetchone.return_value = None
+            return cur
+
+        def close(self):
+            self.closed = True
+
+    created = FakeMaintConn()
+    with patch.object(psycopg, "connect", return_value=created):
+        db_mod._ensure_postgres_database_exists("postgresql://postgres:postgres@127.0.0.1:5432/aftercare_test")
+    assert 'CREATE DATABASE "aftercare_test"' in "\n".join(created.sqls)
+    assert any("pg_advisory_unlock" in s for s in created.sqls)
+    assert created.closed is True
+
+
 def test_sliding_window_rate_limit_and_retry_after():
     limiter = SlidingWindowRateLimiter()
     assert limiter.check("client", "login", 2) == 0

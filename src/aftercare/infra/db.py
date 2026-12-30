@@ -332,12 +332,12 @@ def _ensure_postgres_database_exists(dsn: str) -> None:
         try:
             mconn = psycopg.connect(maint_url, autocommit=True, connect_timeout=8)
             # 会话级咨询锁串行化同一实例的自动建库，避免两个应用实例同时 CREATE DATABASE
-            mconn.execute("SELECT pg_advisory_lock(?)", (1888279776,))
+            mconn.execute("SELECT pg_advisory_lock(%s)", (1888279776,))
             row = mconn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (dbname,)).fetchone()
             if row is None:
                 mconn.execute(f'CREATE DATABASE "{dbname}" ENCODING \'UTF8\'')
                 print(f"[postgres] 已自动创建数据库: {dbname}", flush=True)
-            mconn.execute("SELECT pg_advisory_unlock(?)", (1888279776,))
+            mconn.execute("SELECT pg_advisory_unlock(%s)", (1888279776,))
             mconn.close()
             return
         except Exception as e:
@@ -345,7 +345,9 @@ def _ensure_postgres_database_exists(dsn: str) -> None:
         finally:
             if mconn is not None and not mconn.closed:
                 try:
-                    mconn.execute("SELECT pg_advisory_unlock(?)", (1888279776,))
+                    mconn.execute("SELECT pg_advisory_unlock(%s)", (1888279776,))
+                except Exception:
+                    pass
                 finally:
                     mconn.close()
     raise RuntimeError("无法连接 PostgreSQL 实例创建目标数据库，请确认数据库服务已启动且账号有 CREATEDB 权限")

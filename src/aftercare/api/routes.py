@@ -10,6 +10,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.types import Command
 
 from aftercare.api.deps import AppContainer, get_container
+from aftercare.api.rate_limit import rate_limit
 from aftercare.infra.auth import create_access_token, get_current_access, get_token_user_from_row, verify_password
 from aftercare.infra.db import get_conn, row_to_dict, utc_now_iso
 from aftercare.schemas.messages import ChatRequest, LoginRequest, ResumeRequest, RetrievalDebugRequest
@@ -155,7 +156,7 @@ def _run_resume_sse(container, graph, config: dict, thread_id: str, payload: dic
 
 # ---------------- 认证接口 ----------------
 
-@router.post("/api/auth/login")
+@router.post("/api/auth/login", dependencies=[rate_limit("login")])
 def login(body: LoginRequest, container: AppContainer = Depends(get_container)):
     with get_conn(container.db_path) as conn:
         row = conn.execute("SELECT * FROM users WHERE username = ?", (body.username.strip(),)).fetchone()
@@ -177,7 +178,7 @@ def me(access: AccessContext = Depends(get_current_access)):
 
 # ---------------- 业务接口（全部强制 JWT） ----------------
 
-@router.post("/api/chat")
+@router.post("/api/chat", dependencies=[rate_limit("chat")])
 def chat(
     body: ChatRequest,
     request: Request,
@@ -216,7 +217,7 @@ def chat(
     )
 
 
-@router.post("/api/threads/{thread_id}/resume")
+@router.post("/api/threads/{thread_id}/resume", dependencies=[rate_limit("resume")])
 def resume(
     thread_id: str,
     body: ResumeRequest,
@@ -268,7 +269,7 @@ def get_thread(
         d = values.get("draft") or {}
         resp = {
             "thread_id": thread_id,
-            "status": "completed",
+            "status": "draft" if d.get("answer") else "running",
             "answer": d.get("answer", ""),
             "draft_text": d.get("answer", ""),
             "citations": _build_citations_from_values(values),
@@ -332,6 +333,17 @@ def metrics_overview(access: AccessContext = Depends(get_current_access), contai
 @router.get("/api/health")
 def health():
     return {"status": "ok"}
+
+
+@router.get("/api/health/ready")
+def readiness(container: AppContainer = Depends(get_container)):
+    try:
+        with get_conn(container.db_path) as conn:
+            conn.execute("SELECT 1").fetchone()
+    except Exception as e:
+        logger.exception("event=readiness_failed error_type=%s", type(e).__name__)
+        raise HTTPException(status_code=503, detail="数据库暂不可用")
+    return {"status": "ready", "database": container.settings.db_backend, "vector_store": container.settings.vector_store_backend}
 
 # ---------------- OAuth SSO 第三方登录（飞书 v3 PKCE / 企微扫码） ----------------
 

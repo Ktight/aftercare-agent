@@ -18,4 +18,5 @@ onnxruntime
 tokenizers>=0.20,<1.0
 chromadb
 psycopg[binary]
+psycopg-pool
 langgraph-checkpoint-postgres

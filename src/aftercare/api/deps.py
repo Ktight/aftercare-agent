@@ -5,7 +5,7 @@ from fastapi import Request
 
 from aftercare.graph.builder import build_graph, close_graph
 from aftercare.graph.model_adapter import LangChainLiveAdapter, RuleMockAdapter
-from aftercare.infra.db import init_tables
+from aftercare.infra.db import close_postgres_pools, init_tables
 from aftercare.infra.seed import seed_runtime_data
 from aftercare.infra.settings import PROJECT_ROOT, Settings, get_settings
 from aftercare.retrieval.embeddings import get_embedding_provider
@@ -64,7 +64,11 @@ class AppContainer:
             return self._thread_locks.setdefault(thread_id, Lock())
 
     def close(self) -> None:
-        close_graph(self.graph)
+        try:
+            close_graph(self.graph)
+        finally:
+            if self.is_pg:
+                close_postgres_pools()
 
     def __enter__(self):
         return self

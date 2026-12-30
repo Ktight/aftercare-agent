@@ -10,6 +10,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from typing import Any, Iterator
 from urllib.parse import urlparse
 
@@ -156,6 +157,29 @@ PG_EXTRA_MIGRATIONS = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS sso_subject TEXT NOT NULL DEFAULT ''",
 ]
 
+SCHEMA_MIGRATIONS = {
+    2: [
+        "CREATE INDEX IF NOT EXISTS idx_threads_meta_tenant ON threads_meta(tenant_id, created_at)",
+        "CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status)",
+        "CREATE INDEX IF NOT EXISTS idx_request_logs_thread ON request_logs(thread_id, created_at)",
+    ],
+}
+
+
+def _migrate_schema(conn) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    applied = {row[0] for row in conn.execute("SELECT version FROM schema_migrations").fetchall()}
+    # 版本 1 为建表基线；旧库首次运行时登记，不重复执行 DDL。
+    if 1 not in applied:
+        conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", (1, utc_now_iso()))
+        applied.add(1)
+    for version in sorted(SCHEMA_MIGRATIONS):
+        if version in applied:
+            continue
+        for statement in SCHEMA_MIGRATIONS[version]:
+            conn.execute(statement)
+        conn.execute("INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)", (version, utc_now_iso()))
+
 
 def is_postgres_target(db_path: str | Path | None = None) -> bool:
     s = str(db_path) if db_path is not None else ""
@@ -220,15 +244,47 @@ class PGConnWrapper:
                 self._conn.execute(stmt.strip())
 
 
+_PG_POOLS: dict[tuple[str, int, int], Any] = {}
+_PG_POOLS_LOCK = Lock()
+
+
+def _get_pg_pool(dsn: str, settings: Settings | None = None):
+    from psycopg.rows import dict_row
+    from psycopg_pool import ConnectionPool
+
+    settings = settings or get_settings()
+    key = (dsn, settings.pg_pool_min_size, settings.pg_pool_max_size)
+    with _PG_POOLS_LOCK:
+        pool = _PG_POOLS.get(key)
+        if pool is None:
+            pool = ConnectionPool(
+                dsn,
+                min_size=settings.pg_pool_min_size,
+                max_size=settings.pg_pool_max_size,
+                timeout=10,
+                kwargs={"row_factory": dict_row},
+                open=False,
+            )
+            _PG_POOLS[key] = pool
+            pool.open()
+        return pool
+
+
+def close_postgres_pools() -> None:
+    with _PG_POOLS_LOCK:
+        pools = list(_PG_POOLS.values())
+        _PG_POOLS.clear()
+    for pool in pools:
+        pool.close()
+
+
 @contextmanager
 def get_conn(db_path: str | Path | None = None, settings: Settings | None = None) -> Iterator[Any]:
     """打开连接并在退出时自动提交或回滚；根据目标自动选择 SQLite 或 PostgreSQL。"""
     if is_postgres_target(db_path):
-        import psycopg
-        from psycopg.rows import dict_row
-
         dsn = get_postgres_dsn(db_path, settings=settings)
-        conn = psycopg.connect(dsn, row_factory=dict_row, connect_timeout=10)
+        pool = _get_pg_pool(dsn, settings=settings)
+        conn = pool.getconn()
         try:
             yield PGConnWrapper(conn)
             conn.commit()
@@ -236,7 +292,7 @@ def get_conn(db_path: str | Path | None = None, settings: Settings | None = None
             conn.rollback()
             raise
         finally:
-            conn.close()
+            pool.putconn(conn)
         return
 
     path = db_file_path(override=db_path) if db_path is not None else db_file_path(settings)
@@ -316,6 +372,7 @@ def init_tables(db_path: str | Path | None = None, settings: Settings | None = N
                 conn.execute(stmt)
             for m in PG_EXTRA_MIGRATIONS:
                 conn.execute(m)
+            _migrate_schema(conn)
         return
 
     path = db_file_path(settings=settings, override=db_path)
@@ -329,6 +386,7 @@ def init_tables(db_path: str | Path | None = None, settings: Settings | None = N
         for col_name in ("sso_provider", "sso_subject"):
             if col_name not in cols:
                 conn.execute(f"ALTER TABLE users ADD COLUMN {col_name} TEXT NOT NULL DEFAULT ''")
+        _migrate_schema(conn)
         conn.commit()
 
 

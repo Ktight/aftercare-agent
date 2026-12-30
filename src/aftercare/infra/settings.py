@@ -21,10 +21,23 @@ class Settings(BaseSettings):
 
     app_mode: str = Field(default="mock", validation_alias="APP_MODE")
     app_env: str = Field(default="local", validation_alias="APP_ENV")
+    serve_static_frontend: bool = Field(default=True, validation_alias="SERVE_STATIC_FRONTEND")
+    cors_allow_origins: str = Field(
+        default="http://localhost:5173,http://127.0.0.1:5173,http://localhost:8080,http://127.0.0.1:8080,http://localhost:8000,http://127.0.0.1:8000",
+        validation_alias="CORS_ALLOW_ORIGINS",
+    )
+
+    # 单进程滑动窗口限流；多实例部署应由网关共享限流存储。
+    rate_limit_enabled: bool = Field(default=True, validation_alias="RATE_LIMIT_ENABLED")
+    login_rate_limit: int = Field(default=30, validation_alias="LOGIN_RATE_LIMIT")
+    chat_rate_limit: int = Field(default=120, validation_alias="CHAT_RATE_LIMIT")
+    resume_rate_limit: int = Field(default=60, validation_alias="RESUME_RATE_LIMIT")
 
     # Relational DB: "sqlite" (default local zero-config) or "postgres"
     db_backend: str = Field(default="sqlite", validation_alias="DB_BACKEND")
     database_url: str = Field(default="postgresql://postgres:postgres@127.0.0.1:5432/aftercare", validation_alias="DATABASE_URL")
+    pg_pool_min_size: int = Field(default=1, ge=0, validation_alias="PG_POOL_MIN_SIZE")
+    pg_pool_max_size: int = Field(default=10, ge=1, validation_alias="PG_POOL_MAX_SIZE")
 
     # Dense vector index: "chroma" (default real vector DB, embedded local disk) / "sqlite" (in-process cosine) / "pgvector"
     vector_store_backend: str = Field(default="chroma", validation_alias="VECTOR_STORE_BACKEND")
@@ -99,6 +112,9 @@ class Settings(BaseSettings):
 
     def allowed_llm_whitelist(self) -> list[str]:
         return [x.strip().rstrip("/") for x in self.allowed_llm_base_urls.split(",") if x.strip()]
+
+    def cors_origins(self) -> list[str]:
+        return [x.strip() for x in self.cors_allow_origins.split(",") if x.strip()]
 
     def validate_auth_security(self) -> None:
         """本地演示保留默认密钥；live 或非本地环境必须显式替换后才能启动。"""

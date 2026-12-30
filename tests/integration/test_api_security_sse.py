@@ -200,3 +200,42 @@ def test_reviewer_tenant_check_and_metrics_tenant_filter(db_path, tmp_path):
     after = client.get("/api/metrics/overview", headers=boss).json()
     assert after["total_tickets"] == before["total_tickets"]
     assert after["total_runs"] == before["total_runs"]
+
+
+def test_rate_limit_returns_429_with_retry_after(db_path, tmp_path):
+    from aftercare.api.main import app
+
+    client, container = _make_client(db_path, tmp_path / "cp_limit.db", tmp_path)
+    container.settings.login_rate_limit = 2
+    app.state.rate_limiter = None
+    assert client.post("/api/auth/login", json={"username": "alice", "password": "wrong"}).status_code == 401
+    assert client.post("/api/auth/login", json={"username": "alice", "password": "wrong"}).status_code == 401
+    limited = client.post("/api/auth/login", json={"username": "alice", "password": "wrong"})
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
+def test_readiness_reports_database_failure(db_path, tmp_path):
+    from unittest.mock import patch
+
+    client, _ = _make_client(db_path, tmp_path / "cp_ready.db", tmp_path)
+    ready = client.get("/api/health/ready")
+    assert ready.status_code == 200 and ready.json()["status"] == "ready"
+    with patch("aftercare.api.routes.get_conn", side_effect=RuntimeError("database down")):
+        assert client.get("/api/health/ready").status_code == 503
+
+
+def test_unfinished_thread_is_not_reported_completed(db_path, tmp_path):
+    client, container = _make_client(db_path, tmp_path / "cp_empty.db", tmp_path)
+    alice = _login(client, "alice", "alice123")
+    response = client.get("/api/threads/th-not-started", headers=alice)
+    assert response.status_code == 404
+    with get_conn(db_path) as conn:
+        conn.execute(
+            "INSERT INTO threads_meta (thread_id, owner_user_id, initiator_user_id, tenant_id, created_at) VALUES (?, ?, ?, ?, ?)",
+            ("th-running", "u-alice", "u-alice", "local", utc_now_iso()),
+        )
+    response = client.get("/api/threads/th-running", headers=alice)
+    assert response.status_code == 200
+    assert response.json()["status"] == "running"
+    assert container.graph is not None

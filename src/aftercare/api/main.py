@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from aftercare.api.deps import AppContainer
 from aftercare.api.routes import router
-from aftercare.infra.settings import PROJECT_ROOT
+from aftercare.infra.settings import PROJECT_ROOT, get_settings
 
 
 @asynccontextmanager
@@ -42,17 +42,14 @@ class ClientDisconnectMiddleware:
         await self.app(scope, tracked_receive, send)
 
 
+_settings = get_settings()
 app = FastAPI(title="Aftercare Agent API", version="0.1.0", lifespan=lifespan)
 app.add_middleware(ClientDisconnectMiddleware)
 
 # 精确 CORS 白名单（不混配 * 与 credentials）
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173", "http://127.0.0.1:5173",
-        "http://localhost:8080", "http://127.0.0.1:8080",
-        "http://localhost:8000", "http://127.0.0.1:8000",
-    ],
+    allow_origins=_settings.cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -60,7 +57,7 @@ app.add_middleware(
 
 app.include_router(router)
 
-# 若前端已构建出 dist 静态产物，挂载到根路径供一键访问（API 路由优先匹配）
+# 本地演示默认托管；纯后端部署显式设置 SERVE_STATIC_FRONTEND=false。
 dist_dir = PROJECT_ROOT / "web" / "dist"
-if dist_dir.exists() and (dist_dir / "index.html").exists():
+if _settings.serve_static_frontend and dist_dir.exists() and (dist_dir / "index.html").exists():
     app.mount("/", StaticFiles(directory=str(dist_dir), html=True), name="web_static")

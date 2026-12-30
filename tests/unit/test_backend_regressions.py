@@ -59,10 +59,16 @@ def test_pg_extension_failure_rolls_back_to_savepoint_before_ddl():
     calls = []
     aborted = False
 
+    class FakeCursor:
+        def fetchall(self):
+            return []
+
     class FakeConn:
         def execute(self, sql, params=()):
             nonlocal aborted
             calls.append(sql)
+            if sql == "SELECT version FROM schema_migrations":
+                return FakeCursor()
             if sql == "SAVEPOINT before_vector_extension":
                 aborted = False
             elif sql == "CREATE EXTENSION IF NOT EXISTS vector":
